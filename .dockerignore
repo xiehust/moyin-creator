@@ -1,0 +1,14 @@
+node_modules
+dist
+dist-web
+out
+release
+.cache
+.git
+.github
+electron
+**/*.test.ts
+**/*.test.tsx
+docs
+*.md
+!README-web.md
