@@ -94,5 +94,9 @@
     "vite-plugin-electron": "^0.29.0",
     "vite-plugin-electron-renderer": "^0.14.6"
   },
-  "main": "out/main/index.cjs"
+  "main": "out/main/index.cjs",
+  "workspaces": [
+    "server",
+    "shared-types"
+  ]
 }
