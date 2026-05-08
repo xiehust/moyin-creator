@@ -35,7 +35,10 @@
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "preview": "electron-vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "dev:web": "concurrently -k -n web,server -c cyan,magenta \"vite --config vite.config.web.ts --port 5173\" \"npm -w @moyin/server run dev\"",
+    "build:web": "vite build --config vite.config.web.ts && npm -w @moyin/server run build && node scripts/copy-web-dist.mjs",
+    "start:web": "node server/dist/index.js"
   },
   "dependencies": {
     "@radix-ui/react-context-menu": "^2.2.16",
@@ -82,6 +85,7 @@
     "@typescript-eslint/parser": "^7.1.1",
     "@vitejs/plugin-react": "^4.2.1",
     "autoprefixer": "^10.4.23",
+    "concurrently": "^9.2.1",
     "electron": "^30.0.1",
     "electron-builder": "^24.13.3",
     "electron-vite": "^5.0.0",
