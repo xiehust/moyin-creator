@@ -2,68 +2,63 @@
 // Licensed under AGPL-3.0-or-later. See LICENSE for details.
 // Commercial licensing available. See COMMERCIAL_LICENSE.md.
 /**
- * CORS-safe fetch wrapper
+ * CORS-safe fetch wrapper.
  *
- * 自动检测运行环境：
- * - Electron 桌面模式 → 直接使用原生 fetch()（无 CORS 限制）
- * - 浏览器开发模式   → 通过 Vite 开发服务器 /__api_proxy?url=... 代理转发
- * - 浏览器生产模式   → 直接 fetch()（需后端/Nginx 提供反向代理）
+ * Electron: direct fetch (no CORS from main-process net).
+ * Web:      route through /api/proxy on the Fastify backend.
+ * Dev browser (no backend): falls back to /__api_proxy (Vite plugin) if in dev.
  */
+import { detectMode } from './runtime-mode';
+import { apiFetch } from './api-fetch';
 
-/** 检测是否在 Electron 环境中运行 */
-function isElectron(): boolean {
-  return !!(
-    typeof window !== 'undefined' &&
-    (window as any).electron
-  );
-}
-
-/** 检测是否在 Vite 开发服务器中运行 */
-function isViteDev(): boolean {
-  return import.meta.env?.DEV === true;
-}
-
-/**
- * CORS 安全的 fetch 封装
- *
- * 在浏览器开发模式下，自动将请求代理到 Vite 开发服务器的
- * `/__api_proxy` 中间件，由服务端转发请求以绕过 CORS 限制。
- *
- * @param url    目标 URL（与原生 fetch 参数相同）
- * @param init   请求选项（与原生 fetch 参数相同）
- * @returns      Response（与原生 fetch 返回值相同）
- */
-export async function corsFetch(
-  url: string | URL,
-  init?: RequestInit,
-): Promise<Response> {
+export async function corsFetch(url: string | URL, init: RequestInit = {}): Promise<Response> {
   const targetUrl = url.toString();
+  const mode = detectMode();
 
-  // Electron 或非开发环境：直连
-  if (isElectron() || !isViteDev()) {
+  if (mode === 'electron') {
     return fetch(targetUrl, init);
   }
 
-  // 浏览器开发模式：走 Vite 代理
+  if (mode === 'web') {
+    const headers: Record<string, string> = {};
+    new Headers(init.headers).forEach((v, k) => { headers[k] = v; });
+
+    let bodyStr: string | undefined;
+    let bodyEncoding: 'utf8' | 'base64' = 'utf8';
+    if (init.body) {
+      if (typeof init.body === 'string') {
+        bodyStr = init.body;
+      } else if (init.body instanceof ArrayBuffer || ArrayBuffer.isView(init.body)) {
+        const buf = init.body instanceof ArrayBuffer
+          ? new Uint8Array(init.body)
+          : new Uint8Array((init.body as ArrayBufferView).buffer);
+        bodyStr = btoa(String.fromCharCode(...buf));
+        bodyEncoding = 'base64';
+      } else if (init.body instanceof FormData || init.body instanceof Blob) {
+        throw new Error('corsFetch in web mode does not yet support FormData/Blob bodies');
+      }
+    }
+
+    const res = await apiFetch('/api/proxy', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        url: targetUrl,
+        method: init.method || 'GET',
+        headers,
+        body: bodyStr,
+        bodyEncoding,
+      }),
+    });
+    return res;
+  }
+
+  // browser-only dev fallback (kept for backward compat with Vite plugin)
   const proxyUrl = `/__api_proxy?url=${encodeURIComponent(targetUrl)}`;
-
-  // 将原始 headers 序列化到 x-proxy-headers 头中
-  // 这样代理中间件可以把它们转发给目标服务器
-  const proxyHeaders = new Headers(init?.headers);
-
-  // 把原始 headers 打包进一个特殊头，代理端负责解包
-  const originalHeaders: Record<string, string> = {};
-  proxyHeaders.forEach((value, key) => {
-    originalHeaders[key] = value;
-  });
-
-  const proxyInit: RequestInit = {
+  const proxyHeaders: Record<string, string> = {};
+  new Headers(init.headers).forEach((v, k) => { proxyHeaders[k] = v; });
+  return fetch(proxyUrl, {
     ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      'x-proxy-headers': JSON.stringify(originalHeaders),
-    },
-  };
-
-  return fetch(proxyUrl, proxyInit);
+    headers: { 'Content-Type': 'application/json', 'x-proxy-headers': JSON.stringify(proxyHeaders) },
+  });
 }
