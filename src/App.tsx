@@ -12,6 +12,7 @@ import { parseApiKeys } from "@/lib/api-key-manager";
 import { Loader2 } from "lucide-react";
 import { migrateToProjectStorage, recoverFromLegacy } from "@/lib/storage-migration";
 import type { AvailableUpdateInfo } from "@/types/update";
+import { AuthGate } from "@/components/AuthGate";
 
 let hasTriggeredStartupUpdateCheck = false;
 
@@ -120,29 +121,33 @@ function App() {
   // 迁移中显示加载界面
   if (isMigrating) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-background">
-        <div className="flex flex-col items-center gap-4">
-          <Loader2 className="h-8 w-8 animate-spin text-primary" />
-          <p className="text-muted-foreground">正在初始化...</p>
+      <AuthGate>
+        <div className="h-screen w-screen flex items-center justify-center bg-background">
+          <div className="flex flex-col items-center gap-4">
+            <Loader2 className="h-8 w-8 animate-spin text-primary" />
+            <p className="text-muted-foreground">正在初始化...</p>
+          </div>
         </div>
-      </div>
+      </AuthGate>
     );
   }
 
   return (
-    <div className="h-screen w-screen overflow-hidden">
-      <Layout />
-      <UpdateDialog
-        open={updateDialogOpen}
-        onOpenChange={setUpdateDialogOpen}
-        updateInfo={startupUpdate}
-        onIgnoreVersion={(version) => {
-          setUpdateSettings({ ignoredVersion: version });
-          setStartupUpdate(null);
-        }}
-      />
-      <Toaster richColors position="top-center" />
-    </div>
+    <AuthGate>
+      <div className="h-screen w-screen overflow-hidden">
+        <Layout />
+        <UpdateDialog
+          open={updateDialogOpen}
+          onOpenChange={setUpdateDialogOpen}
+          updateInfo={startupUpdate}
+          onIgnoreVersion={(version) => {
+            setUpdateSettings({ ignoredVersion: version });
+            setStartupUpdate(null);
+          }}
+        />
+        <Toaster richColors position="top-center" />
+      </div>
+    </AuthGate>
   );
 }
 
