@@ -8,6 +8,8 @@
  */
 
 import type { StateStorage } from 'zustand/middleware';
+import { detectMode } from './runtime-mode';
+import { createHttpStorage } from './storage-backends/http-storage';
 
 // Type declarations for the fileStorage API exposed by preload
 declare global {
@@ -59,7 +61,7 @@ const hasRichData = (jsonStr: string | null): boolean => {
   }
 };
 
-export const fileStorage: StateStorage = {
+const electronStorage: StateStorage = {
   getItem: async (name: string): Promise<string | null> => {
     console.log(`[Storage] getItem: ${name}, isElectron: ${isElectron()}`);
     if (isElectron()) {
@@ -154,6 +156,27 @@ export const fileStorage: StateStorage = {
     }
     localStorage.removeItem(name);
   },
+};
+
+const localOnlyStorage: StateStorage = {
+  getItem: async (name) => localStorage.getItem(name),
+  setItem: async (name, value) => {
+    try { localStorage.setItem(name, value); } catch (error) { console.error('localStorage setItem error:', error); }
+  },
+  removeItem: async (name) => localStorage.removeItem(name),
+};
+
+function pickBackend(): StateStorage {
+  const mode = detectMode();
+  if (mode === 'electron') return electronStorage;
+  if (mode === 'web') return createHttpStorage();
+  return localOnlyStorage;
+}
+
+export const fileStorage: StateStorage = {
+  getItem: (name) => pickBackend().getItem(name),
+  setItem: (name, value) => pickBackend().setItem(name, value),
+  removeItem: (name) => pickBackend().removeItem(name),
 };
 
 // Helper to get data from IndexedDB (for migration)
