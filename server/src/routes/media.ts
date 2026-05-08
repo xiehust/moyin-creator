@@ -7,8 +7,11 @@ import * as path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
   mediaCategorySchema,
+  mediaFilenameSchema,
   saveMediaRequestSchema,
+  readBase64RequestSchema,
 } from '@moyin/shared-types';
+import { parseLocalImageUrl } from '../lib/local-url.js';
 import { resolveUnder } from '../lib/paths.js';
 import { parseDataUrl, downloadToBuffer, extFromMime } from '../lib/download.js';
 
@@ -72,4 +75,66 @@ export const mediaRoutes: FastifyPluginAsync<Options> = async (app, opts) => {
       }
     },
   );
+
+  const mimeByExt: Record<string, string> = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif',
+    '.webp': 'image/webp',
+    '.svg': 'image/svg+xml',
+    '.mp4': 'video/mp4',
+    '.webm': 'video/webm',
+    '.mov': 'video/quicktime',
+  };
+
+  app.get<{ Params: { category: string; filename: string } }>(
+    '/media/:category/:filename',
+    async (req, reply) => {
+      const catOk = mediaCategorySchema.safeParse(req.params.category);
+      const fnOk = mediaFilenameSchema.safeParse(decodeURIComponent(req.params.filename));
+      if (!catOk.success || !fnOk.success) { reply.code(400).send(); return; }
+      const p = resolveUnder(mediaDir, path.join(catOk.data, fnOk.data));
+      try {
+        const data = await fs.readFile(p);
+        const ext = path.extname(fnOk.data).toLowerCase();
+        reply.type(mimeByExt[ext] ?? 'application/octet-stream').send(data);
+      } catch {
+        reply.code(404).send();
+      }
+    },
+  );
+
+  app.delete<{ Params: { category: string; filename: string } }>(
+    '/api/media/:category/:filename',
+    async (req, reply) => {
+      const catOk = mediaCategorySchema.safeParse(req.params.category);
+      const fnOk = mediaFilenameSchema.safeParse(decodeURIComponent(req.params.filename));
+      if (!catOk.success || !fnOk.success) { reply.code(400).send(); return; }
+      const p = resolveUnder(mediaDir, path.join(catOk.data, fnOk.data));
+      await fs.unlink(p).catch(() => {});
+      reply.code(204).send();
+    },
+  );
+
+  app.post<{ Body: unknown }>('/api/media/read-base64', async (req, reply) => {
+    const parsed = readBase64RequestSchema.safeParse(req.body);
+    if (!parsed.success) { reply.code(400).send({ success: false, error: 'invalid body' }); return; }
+    const loc = parseLocalImageUrl(parsed.data.localPath);
+    if (!loc) { reply.code(400).send({ success: false, error: 'invalid localPath' }); return; }
+    const p = resolveUnder(mediaDir, path.join(loc.category, loc.filename));
+    try {
+      const data = await fs.readFile(p);
+      const ext = path.extname(loc.filename).toLowerCase();
+      const mime = mimeByExt[ext] ?? 'image/png';
+      reply.send({
+        success: true,
+        base64: `data:${mime};base64,${data.toString('base64')}`,
+        mimeType: mime,
+        size: data.length,
+      });
+    } catch (err) {
+      reply.send({ success: false, error: String(err) });
+    }
+  });
 };
