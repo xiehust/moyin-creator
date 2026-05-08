@@ -14,6 +14,7 @@ import { Check, User, Users } from "lucide-react";
 import { useCharacterLibraryStore } from "@/stores/character-library-store";
 import { useAppSettingsStore } from "@/stores/app-settings-store";
 import { useProjectStore } from "@/stores/project-store";
+import { resolveMediaUrl } from "@/hooks/use-resolved-image-url";
 import {
   Popover,
   PopoverContent,
@@ -110,7 +111,7 @@ export function CharacterSelector({
                     className="w-full flex items-center gap-2 p-1.5 rounded hover:bg-muted text-left"
                   >
                     {thumbnail ? (
-                      <img src={thumbnail} alt={char.name} className="w-6 h-6 rounded object-cover" />
+                      <img src={resolveMediaUrl(thumbnail)} alt={char.name} className="w-6 h-6 rounded object-cover" />
                     ) : (
                       <div className="w-6 h-6 rounded bg-muted flex items-center justify-center">
                         <User className="h-3 w-3" />
@@ -136,7 +137,7 @@ export function CharacterSelector({
                         )}
                       >
                         {thumbnail ? (
-                          <img src={thumbnail} alt="基础定妆照" className="w-8 h-8 rounded object-cover shrink-0 border border-muted-foreground/10" />
+                          <img src={resolveMediaUrl(thumbnail)} alt="基础定妆照" className="w-8 h-8 rounded object-cover shrink-0 border border-muted-foreground/10" />
                         ) : (
                           <div className="w-8 h-8 rounded bg-muted flex items-center justify-center shrink-0">
                             <User className="h-3 w-3" />
@@ -156,7 +157,7 @@ export function CharacterSelector({
                           )}
                         >
                           {v.referenceImage ? (
-                            <img src={v.referenceImage} alt={v.name} className="w-8 h-8 rounded object-cover shrink-0 border border-muted-foreground/10" />
+                            <img src={resolveMediaUrl(v.referenceImage)} alt={v.name} className="w-8 h-8 rounded object-cover shrink-0 border border-muted-foreground/10" />
                           ) : (
                             <div className="w-8 h-8 rounded bg-muted flex items-center justify-center shrink-0">
                               <User className="h-3 w-3" />

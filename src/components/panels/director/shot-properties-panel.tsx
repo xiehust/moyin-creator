@@ -10,6 +10,7 @@
  */
 
 import { useMemo, useState } from "react";
+import { resolveMediaUrl } from "@/hooks/use-resolved-image-url";
 import { useScriptStore, useActiveScriptProject } from "@/stores/script-store";
 import { useProjectStore } from "@/stores/project-store";
 import { useCharacterLibraryStore, type Character } from "@/stores/character-library-store";
@@ -515,7 +516,7 @@ export function ShotPropertiesPanel({
                     <div className="flex items-center gap-2">
                       <div className="w-6 h-6 rounded-full bg-muted overflow-hidden">
                         {char.thumbnailUrl ? (
-                          <img src={char.thumbnailUrl} className="w-full h-full object-cover" />
+                          <img src={resolveMediaUrl(char.thumbnailUrl)} className="w-full h-full object-cover" />
                         ) : (
                           <User className="w-full h-full p-1 text-muted-foreground" />
                         )}
@@ -626,7 +627,7 @@ export function ShotPropertiesPanel({
               >
                 <div className="aspect-video bg-muted relative">
                   {hasEndImage ? (
-                    <img src={endKf!.imageUrl} className="w-full h-full object-cover" />
+                    <img src={resolveMediaUrl(endKf!.imageUrl || '')} className="w-full h-full object-cover" />
                   ) : (
                     <div className="absolute inset-0 flex items-center justify-center">
                       <span className="text-[9px] text-muted-foreground/50">可选</span>

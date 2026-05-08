@@ -10,6 +10,7 @@
  */
 
 import { useState, useMemo } from "react";
+import { resolveMediaUrl } from "@/hooks/use-resolved-image-url";
 import { useScriptStore, useActiveScriptProject } from "@/stores/script-store";
 import { useProjectStore } from "@/stores/project-store";
 import { useCharacterLibraryStore, type Character } from "@/stores/character-library-store";
@@ -599,7 +600,7 @@ export function ShotGridView({ onGenerateImage, onGenerateVideo }: ShotGridViewP
                             <div className="flex items-center gap-2">
                               <div className="w-6 h-6 rounded-full bg-zinc-700 overflow-hidden">
                                 {char.thumbnailUrl ? (
-                                  <img src={char.thumbnailUrl} className="w-full h-full object-cover" />
+                                  <img src={resolveMediaUrl(char.thumbnailUrl)} className="w-full h-full object-cover" />
                                 ) : (
                                   <User className="w-full h-full p-1 text-zinc-600" />
                                 )}
@@ -728,7 +729,7 @@ export function ShotGridView({ onGenerateImage, onGenerateVideo }: ShotGridViewP
                       </div>
                       <div className="aspect-video bg-black rounded border border-zinc-800 overflow-hidden relative">
                         {endKf?.imageUrl ? (
-                          <img src={endKf.imageUrl} className="w-full h-full object-cover" />
+                          <img src={resolveMediaUrl(endKf.imageUrl)} className="w-full h-full object-cover" />
                         ) : (
                           <div className="absolute inset-0 flex items-center justify-center">
                             <span className="text-[9px] text-zinc-700">可选</span>
