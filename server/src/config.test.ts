@@ -2,7 +2,7 @@
 // Licensed under AGPL-3.0-or-later. See LICENSE for details.
 // Commercial licensing available. See COMMERCIAL_LICENSE.md.
 import { describe, it, expect } from 'vitest';
-import { loadConfig } from './config';
+import { loadConfig } from './config.js';
 
 describe('loadConfig', () => {
   it('reads MOYIN_PASSWORD, MOYIN_PORT, MOYIN_DATA_DIR from env', () => {
