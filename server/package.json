@@ -12,9 +12,10 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@fastify/static": "^7.0.4",
     "@moyin/shared-types": "*",
     "fastify": "^4.28.1",
-    "@fastify/static": "^7.0.4",
+    "fastify-plugin": "^5.1.0",
     "zod": "^3.23.0"
   },
   "devDependencies": {
