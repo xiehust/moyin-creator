@@ -30,5 +30,6 @@
     "noFallthroughCasesInSwitch": true
   },
   "include": ["src", "electron"],
+  "exclude": ["shared-types", "server", "node_modules", "dist", "dist-web", "out", "release"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

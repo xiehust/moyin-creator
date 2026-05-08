@@ -11,9 +11,9 @@ export const storageKeySchema = z.string()
   .min(1)
   .max(200)
   .regex(/^[A-Za-z0-9_\-/]+$/, 'key must match [A-Za-z0-9_\\-/]+')
-  .refine((k) => !k.includes('..'), 'key must not contain ".."')
-  .refine((k) => !k.startsWith('/'), 'key must not start with /')
-  .refine((k) => !k.endsWith('/'), 'key must not end with /');
+  .refine((k: string) => !k.includes('..'), 'key must not contain ".."')
+  .refine((k: string) => !k.startsWith('/'), 'key must not start with /')
+  .refine((k: string) => !k.endsWith('/'), 'key must not end with /');
 
 export const storageListResponseSchema = z.object({
   keys: z.array(z.string()),
