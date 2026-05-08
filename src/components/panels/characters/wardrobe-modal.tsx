@@ -13,6 +13,7 @@
  */
 
 import { useState, useRef, useCallback, useEffect } from "react";
+import { resolveMediaUrl } from "@/hooks/use-resolved-image-url";
 import {
   type Character,
   type CharacterVariation,
@@ -425,7 +426,7 @@ export function WardrobeModal({ character, open, onOpenChange }: WardrobeModalPr
                           <div className="flex gap-1 mt-1 flex-wrap">
                             {variation.clothingReferenceImages.map((img, i) => (
                               <div key={i} className="w-6 h-6 rounded border bg-muted overflow-hidden flex-shrink-0">
-                                <img src={img} alt="ref" className="w-full h-full object-cover" />
+                                <img src={resolveMediaUrl(img || '')} alt="ref" className="w-full h-full object-cover" />
                               </div>
                             ))}
                             <span className="text-[10px] text-muted-foreground self-center">参考</span>
