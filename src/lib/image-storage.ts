@@ -3,8 +3,11 @@
 // Commercial licensing available. See COMMERCIAL_LICENSE.md.
 /**
  * Image Storage Utility
- * Handles saving and loading images via Electron IPC
+ * Handles saving and loading images via Electron IPC or HTTP backend
  */
+
+import { detectMode } from './runtime-mode';
+import { createHttpImageStorage, type ImageStorageApi } from './storage-backends/http-image-storage';
 
 // Type declarations for the imageStorage API exposed by preload
 declare global {
@@ -17,6 +20,23 @@ declare global {
       getAbsolutePath: (localPath: string) => Promise<string | null>;
     };
   }
+}
+
+const noopBackend: ImageStorageApi = {
+  saveImage: async () => ({ success: false, error: 'not available' }),
+  readAsBase64: async () => ({ success: false, error: 'not available' }),
+  deleteImage: async () => false,
+  getImagePath: async () => null,
+  getAbsolutePath: async () => null,
+};
+
+function getBackend(): ImageStorageApi {
+  const mode = detectMode();
+  if (mode === 'electron' && typeof window !== 'undefined' && window.imageStorage) {
+    return window.imageStorage as ImageStorageApi;
+  }
+  if (mode === 'web') return createHttpImageStorage();
+  return noopBackend;
 }
 
 export type ImageCategory = 'characters' | 'scenes' | 'shots' | 'wardrobe' | 'videos' | 'styles' | 'props';
@@ -40,14 +60,13 @@ export async function saveImageToLocal(
   category: ImageCategory, 
   filename: string = 'image.png'
 ): Promise<string> {
-  // If not in Electron, return original URL
-  if (!isElectron()) {
-    console.warn('Not running in Electron, image will not be saved locally');
+  if (detectMode() === 'browser-only') {
+    console.warn('browser-only mode: image will not be saved');
     return url;
   }
 
   try {
-    const result = await window.imageStorage!.saveImage(url, category, filename);
+    const result = await getBackend().saveImage(url, category, filename);
     
     if (result.success && result.localPath) {
       console.log(`Image saved locally: ${result.localPath}`);
@@ -72,14 +91,14 @@ export async function resolveImagePath(path: string): Promise<string> {
     return path;
   }
 
-  // If not in Electron, can't resolve local paths
-  if (!isElectron()) {
-    console.warn('Not running in Electron, cannot resolve local image path');
+  // In browser-only mode, can't resolve local paths
+  if (detectMode() === 'browser-only') {
+    console.warn('browser-only mode: cannot resolve local image path');
     return path;
   }
 
   try {
-    const resolvedPath = await window.imageStorage!.getImagePath(path);
+    const resolvedPath = await getBackend().getImagePath(path);
     return resolvedPath || path;
   } catch (error) {
     console.error('Error resolving image path:', error);
@@ -95,12 +114,12 @@ export async function deleteLocalImage(localPath: string): Promise<boolean> {
     return false;
   }
 
-  if (!isElectron()) {
+  if (detectMode() === 'browser-only') {
     return false;
   }
 
   try {
-    return await window.imageStorage!.deleteImage(localPath);
+    return await getBackend().deleteImage(localPath);
   } catch (error) {
     console.error('Error deleting image:', error);
     return false;
@@ -135,14 +154,14 @@ export async function readImageAsBase64(imagePath: string): Promise<string | nul
     }
   }
 
-  // For local images, use Electron IPC
-  if (!isElectron()) {
-    console.warn('Not running in Electron, cannot read local image');
+  // For local images, use backend
+  if (detectMode() === 'browser-only') {
+    console.warn('browser-only mode: cannot read local image');
     return null;
   }
 
   try {
-    const result = await window.imageStorage!.readAsBase64(imagePath);
+    const result = await getBackend().readAsBase64(imagePath);
     if (result.success && result.base64) {
       return result.base64;
     }
@@ -164,13 +183,13 @@ export async function getAbsoluteImagePath(localPath: string): Promise<string | 
     return localPath;
   }
 
-  if (!isElectron()) {
-    console.warn('Not running in Electron, cannot get absolute path');
+  if (detectMode() === 'browser-only') {
+    console.warn('browser-only mode: cannot get absolute path');
     return null;
   }
 
   try {
-    return await window.imageStorage!.getAbsolutePath(localPath);
+    return await getBackend().getAbsolutePath(localPath);
   } catch (error) {
     console.error('Error getting absolute path:', error);
     return null;
@@ -187,13 +206,17 @@ export async function saveVideoToLocal(
   url: string, 
   filename: string = 'video.mp4'
 ): Promise<string> {
-  // If not in Electron or already local, return as-is
-  if (!isElectron() || url.startsWith('local-image://') || url.startsWith('data:')) {
+  // If already local, return as-is
+  if (url.startsWith('local-image://') || url.startsWith('data:')) {
+    return url;
+  }
+
+  if (detectMode() === 'browser-only') {
     return url;
   }
 
   try {
-    const result = await window.imageStorage!.saveImage(url, 'videos', filename);
+    const result = await getBackend().saveImage(url, 'videos', filename);
     
     if (result.success && result.localPath) {
       console.log(`Video saved locally: ${result.localPath}`);
