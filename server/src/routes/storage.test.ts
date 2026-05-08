@@ -81,4 +81,32 @@ describe('storageRoutes', () => {
     });
     expect(res.statusCode).toBe(400);
   });
+
+  describe('list endpoints', () => {
+    it('GET /_list returns keys under prefix', async () => {
+      await app.inject({ method: 'PUT', url: '/api/storage/_p%2Fabc%2Fscript', payload: 'x' });
+      await app.inject({ method: 'PUT', url: '/api/storage/_p%2Fabc%2Fdirector', payload: 'y' });
+      const res = await app.inject({ method: 'GET', url: '/api/storage/_list?prefix=_p/abc' });
+      expect(res.statusCode).toBe(200);
+      const body = JSON.parse(res.body) as { keys: string[] };
+      expect(body.keys.sort()).toEqual(['_p/abc/director', '_p/abc/script']);
+    });
+
+    it('GET /_dirs returns subdirectories under prefix', async () => {
+      await app.inject({ method: 'PUT', url: '/api/storage/_p%2Fproj1%2Fscript', payload: 'x' });
+      await app.inject({ method: 'PUT', url: '/api/storage/_p%2Fproj2%2Fscript', payload: 'x' });
+      const res = await app.inject({ method: 'GET', url: '/api/storage/_dirs?prefix=_p' });
+      expect(res.statusCode).toBe(200);
+      const body = JSON.parse(res.body) as { dirs: string[] };
+      expect(body.dirs.sort()).toEqual(['proj1', 'proj2']);
+    });
+
+    it('DELETE /_dir removes a project directory', async () => {
+      await app.inject({ method: 'PUT', url: '/api/storage/_p%2Fproj1%2Fscript', payload: 'x' });
+      const del = await app.inject({ method: 'DELETE', url: '/api/storage/_dir/_p%2Fproj1' });
+      expect(del.statusCode).toBe(204);
+      const res = await app.inject({ method: 'GET', url: '/api/storage/_dirs?prefix=_p' });
+      expect(JSON.parse(res.body).dirs).toEqual([]);
+    });
+  });
 });

@@ -67,4 +67,60 @@ export const storageRoutes: FastifyPluginAsync<Options> = async (app, opts) => {
     await fs.unlink(p).catch(() => {});
     reply.code(204).send();
   });
+
+  app.get<{ Querystring: { prefix?: string } }>(
+    '/api/storage/_list',
+    async (req, reply) => {
+      const prefix = req.query.prefix ?? '';
+      if (prefix) {
+        try { assertSafeKey(prefix); }
+        catch (e) { reply.code(400).send({ error: String(e) }); return; }
+      }
+      const dir = resolveUnder(dataDir, prefix);
+      const keys: string[] = [];
+      try {
+        const entries = await fs.readdir(dir, { withFileTypes: true });
+        for (const e of entries) {
+          if (e.isFile() && e.name.endsWith('.json')) {
+            const base = e.name.slice(0, -5);
+            keys.push(prefix ? `${prefix}/${base}` : base);
+          }
+        }
+      } catch { /* dir missing — empty list */ }
+      reply.send({ keys });
+    },
+  );
+
+  app.get<{ Querystring: { prefix?: string } }>(
+    '/api/storage/_dirs',
+    async (req, reply) => {
+      const prefix = req.query.prefix ?? '';
+      if (prefix) {
+        try { assertSafeKey(prefix); }
+        catch (e) { reply.code(400).send({ error: String(e) }); return; }
+      }
+      const dir = resolveUnder(dataDir, prefix);
+      const dirs: string[] = [];
+      try {
+        const entries = await fs.readdir(dir, { withFileTypes: true });
+        for (const e of entries) {
+          if (e.isDirectory() && !e.name.startsWith('.') && e.name !== '_migrated') {
+            dirs.push(e.name);
+          }
+        }
+      } catch { /* dir missing */ }
+      reply.send({ dirs });
+    },
+  );
+
+  app.delete<{ Params: { prefix: string } }>(
+    '/api/storage/_dir/:prefix',
+    async (req, reply) => {
+      try { assertSafeKey(req.params.prefix); }
+      catch (e) { reply.code(400).send({ error: String(e) }); return; }
+      const dir = resolveUnder(dataDir, req.params.prefix);
+      await fs.rm(dir, { recursive: true, force: true });
+      reply.code(204).send();
+    },
+  );
 };
