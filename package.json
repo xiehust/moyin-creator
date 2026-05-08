@@ -36,8 +36,8 @@
     "preview": "electron-vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "dev:web": "concurrently -k -n web,server -c cyan,magenta \"vite --config vite.config.web.ts --port 5173\" \"npm -w @moyin/server run dev\"",
-    "build:web": "vite build --config vite.config.web.ts && npm -w @moyin/server run build && node scripts/copy-web-dist.mjs",
+    "dev:web": "npm -w @moyin/shared-types run build && concurrently -k -n web,server -c cyan,magenta \"vite --config vite.config.web.ts --port 5173\" \"npm -w @moyin/server run dev\"",
+    "build:web": "npm -w @moyin/shared-types run build && vite build --config vite.config.web.ts && npm -w @moyin/server run build && node scripts/copy-web-dist.mjs",
     "start:web": "node server/dist/index.js"
   },
   "dependencies": {
