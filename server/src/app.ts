@@ -25,5 +25,22 @@ export async function buildApp(cfg: AppConfig): Promise<FastifyInstance> {
 
   app.get('/api/health', async () => ({ ok: true }));
 
+  if (cfg.staticDir) {
+    const fastifyStatic = (await import('@fastify/static')).default;
+    await app.register(fastifyStatic, {
+      root: cfg.staticDir,
+      prefix: '/',
+      wildcard: false,
+    });
+    // SPA fallback: any GET that isn't /api/* or /media/* falls through to index.html
+    app.setNotFoundHandler(async (req, reply) => {
+      if (req.url.startsWith('/api/') || req.url.startsWith('/media/')) {
+        reply.code(404).send({ error: 'not found' });
+        return;
+      }
+      return reply.sendFile('index.html');
+    });
+  }
+
   return app;
 }
