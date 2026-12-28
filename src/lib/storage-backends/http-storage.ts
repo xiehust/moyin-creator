@@ -3,8 +3,15 @@
 // Commercial licensing available. See COMMERCIAL_LICENSE.md.
 import type { StateStorage } from 'zustand/middleware';
 import { apiFetch } from '@/lib/api-fetch';
+import type { StoragePatch } from '@/lib/storage-diff';
 
-export function createHttpStorage(): StateStorage {
+export interface HttpStorage extends StateStorage {
+  /** 只更新文档中指定的条目，由 server 原子地合并。 */
+  patchItem: (key: string, patch: StoragePatch) => Promise<void>;
+}
+
+/** 直接对应 /api/storage 的读写；404 返回 null，其他失败一律抛错。 */
+export function createHttpStorage(): HttpStorage {
   return {
     getItem: async (key) => {
       const res = await apiFetch(`/api/storage/${encodeURIComponent(key)}`);
@@ -19,6 +26,14 @@ export function createHttpStorage(): StateStorage {
         body: value,
       });
       if (!res.ok) throw new Error(`storage set failed: ${res.status}`);
+    },
+    patchItem: async (key, patch) => {
+      const res = await apiFetch(`/api/storage/${encodeURIComponent(key)}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) throw new Error(`storage patch failed: ${res.status}`);
     },
     removeItem: async (key) => {
       const res = await apiFetch(`/api/storage/${encodeURIComponent(key)}`, { method: 'DELETE' });

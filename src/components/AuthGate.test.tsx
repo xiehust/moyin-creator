@@ -47,6 +47,16 @@ describe('AuthGate', () => {
     await waitFor(() => expect(screen.queryByText(/密码错误/i)).not.toBeNull());
   });
 
+  it('never renders children with a stored password that is no longer valid', async () => {
+    sessionStorage.setItem('moyin.auth', 'old');
+    vi.spyOn(global, 'fetch').mockResolvedValue(new Response('', { status: 401 }));
+    const onRender = vi.fn(() => null);
+    const Child = () => onRender();
+    render(<AuthGate><Child /></AuthGate>);
+    await waitFor(() => expect(screen.queryByLabelText(/密码/i)).not.toBeNull());
+    expect(onRender).not.toHaveBeenCalled();
+  });
+
   it('bypasses entirely in electron mode', () => {
     (window as any).fileStorage = {};
     render(<AuthGate><div>secret</div></AuthGate>);

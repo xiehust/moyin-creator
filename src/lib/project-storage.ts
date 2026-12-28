@@ -10,8 +10,10 @@
 
 import type { StateStorage } from 'zustand/middleware';
 import { fileStorage } from './indexed-db-storage';
-import { useProjectStore } from '@/stores/project-store';
+import { useProjectStore, whenProjectsLoaded } from '@/stores/project-store';
 import { useAppSettingsStore } from '@/stores/app-settings-store';
+import { detectMode } from './runtime-mode';
+import { createWebProjectStorage, createWebSplitStorage } from './web-storage';
 
 // ==================== Helpers ====================
 
@@ -59,18 +61,14 @@ function getAllProjectIds(): string[] {
  * On setItem: writes to _p/{pid}/{storeName}
  */
 export function createProjectScopedStorage(storeName: string): StateStorage {
+  if (detectMode() === 'web') {
+    return createWebProjectStorage(storeName, { ready: whenProjectsLoaded, activeProjectId: getActiveProjectId });
+  }
   return {
     getItem: async (name: string): Promise<string | null> => {
       // 等待 project-store 完成 rehydration，确保拿到正确的 activeProjectId
       // 否则启动时可能读到默认值 "default-project"，导致读错文件
-      if (!useProjectStore.persist.hasHydrated()) {
-        await new Promise<void>((resolve) => {
-          const unsub = useProjectStore.persist.onFinishHydration(() => {
-            unsub();
-            resolve();
-          });
-        });
-      }
+      await whenProjectsLoaded();
 
       const pid = getActiveProjectId();
       
@@ -172,17 +170,17 @@ export function createSplitStorage<T = any>(
   mergeFn: MergeFn<T>,
   sharingKey?: 'shareCharacters' | 'shareScenes' | 'shareMedia',
 ): StateStorage {
+  if (detectMode() === 'web') {
+    return createWebSplitStorage(storeName, { split: splitFn, merge: mergeFn }, {
+      ready: whenProjectsLoaded,
+      activeProjectId: getActiveProjectId,
+      sharedProjectIds: () => (sharingKey && getResourceSharing()[sharingKey] ? getAllProjectIds() : []),
+    });
+  }
   return {
     getItem: async (name: string): Promise<string | null> => {
       // 等待 project-store 完成 rehydration
-      if (!useProjectStore.persist.hasHydrated()) {
-        await new Promise<void>((resolve) => {
-          const unsub = useProjectStore.persist.onFinishHydration(() => {
-            unsub();
-            resolve();
-          });
-        });
-      }
+      await whenProjectsLoaded();
 
       const pid = getActiveProjectId();
       

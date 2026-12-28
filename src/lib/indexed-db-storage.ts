@@ -9,7 +9,7 @@
 
 import type { StateStorage } from 'zustand/middleware';
 import { detectMode } from './runtime-mode';
-import { createHttpStorage } from './storage-backends/http-storage';
+import { createWebListStorage, createWebStorage } from './web-storage';
 
 // Type declarations for the fileStorage API exposed by preload
 declare global {
@@ -166,18 +166,23 @@ const localOnlyStorage: StateStorage = {
   removeItem: async (name) => localStorage.removeItem(name),
 };
 
-function pickBackend(): StateStorage {
+function pickBackend(web: StateStorage): StateStorage {
   const mode = detectMode();
   if (mode === 'electron') return electronStorage;
-  if (mode === 'web') return createHttpStorage();
+  if (mode === 'web') return web;
   return localOnlyStorage;
 }
 
-export const fileStorage: StateStorage = {
-  getItem: (name) => pickBackend().getItem(name),
-  setItem: (name, value) => pickBackend().setItem(name, value),
-  removeItem: (name) => pickBackend().removeItem(name),
-};
+const dispatchTo = (web: StateStorage): StateStorage => ({
+  getItem: (name) => pickBackend(web).getItem(name),
+  setItem: (name, value) => pickBackend(web).setItem(name, value),
+  removeItem: (name) => pickBackend(web).removeItem(name),
+});
+
+export const fileStorage = dispatchTo(createWebStorage());
+
+/** 项目列表专用：Web 版按条目更新，其他模式与 fileStorage 相同。 */
+export const projectListStorage = dispatchTo(createWebListStorage());
 
 // Helper to get data from IndexedDB (for migration)
 const getFromIndexedDB = (name: string): Promise<string | null> => {

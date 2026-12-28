@@ -10,6 +10,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { createSplitStorage } from '@/lib/project-storage';
+import { registerProjectStore } from '@/lib/web-storage';
 import { saveImageToLocal, isElectron } from '@/lib/image-storage';
 import { useProjectStore } from '@/stores/project-store';
 
@@ -462,6 +463,8 @@ export const useSceneStore = create<SceneStore>()(
     }
   )
 );
+
+registerProjectStore(useSceneStore);
 
 /**
  * One-time migration: convert base64 data URLs to local-image:// files.

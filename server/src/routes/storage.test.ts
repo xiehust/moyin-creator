@@ -109,4 +109,70 @@ describe('storageRoutes', () => {
       expect(JSON.parse(res.body).dirs).toEqual([]);
     });
   });
+
+  it('GET reports 5xx, not 404, when an existing entry cannot be read', async () => {
+    fs.mkdirSync(path.join(dataDir, 'broken.json'));
+    const res = await app.inject({ method: 'GET', url: '/api/storage/broken' });
+    expect(res.statusCode).toBe(500);
+  });
+
+  describe('PATCH', () => {
+    const file = () => path.join(dataDir, 'list.json');
+    const patch = (fields: unknown, key = 'list') => app.inject({
+      method: 'PATCH', url: `/api/storage/${encodeURIComponent(key)}`, payload: { version: 0, fields },
+    });
+
+    it('updates, adds and removes single entries and keeps everything else', async () => {
+      fs.writeFileSync(file(), JSON.stringify({
+        state: { projects: [{ id: 'a', name: 'A' }, { id: 'b' }, { id: 'c' }], prefs: { x: 1, y: 2 }, active: 'a', other: 1 },
+        version: 0,
+      }));
+      const res = await patch({
+        projects: { op: 'items', upsert: [{ id: 'a', name: 'A2' }, { id: 'd' }], remove: ['b'] },
+        prefs: { op: 'keys', set: { y: 3 }, remove: ['x'] },
+        active: { op: 'set', value: 'd' },
+      });
+      expect(res.statusCode).toBe(204);
+      expect(JSON.parse(fs.readFileSync(file(), 'utf-8'))).toEqual({
+        state: { projects: [{ id: 'a', name: 'A2' }, { id: 'c' }, { id: 'd' }], prefs: { y: 3 }, active: 'd', other: 1 },
+        version: 0,
+      });
+    });
+
+    it('creates the document when missing', async () => {
+      await patch({ projects: { op: 'items', upsert: [{ id: 'a' }], remove: [] } }, '_p/x/characters');
+      expect(JSON.parse(fs.readFileSync(path.join(dataDir, '_p/x/characters.json'), 'utf-8')))
+        .toEqual({ state: { projects: [{ id: 'a' }] }, version: 0 });
+    });
+
+    it('keeps every entry when many clients write at once', async () => {
+      await Promise.all(Array.from({ length: 30 }, (_, i) =>
+        patch({ projects: { op: 'items', upsert: [{ id: `p${i}` }], remove: [] } })));
+      expect(JSON.parse(fs.readFileSync(file(), 'utf-8')).state.projects).toHaveLength(30);
+    });
+
+    it('refuses to touch a corrupted or mismatching document', async () => {
+      fs.writeFileSync(file(), '{"state":');
+      expect((await patch({ a: { op: 'set', value: 1 } })).statusCode).toBe(409);
+      expect(fs.readFileSync(file(), 'utf-8')).toBe('{"state":');
+
+      const text = '{"state":{"projects":{"a":1}}}';
+      fs.writeFileSync(file(), text);
+      expect((await patch({ projects: { op: 'items', upsert: [], remove: [] } })).statusCode).toBe(409);
+      expect(fs.readFileSync(file(), 'utf-8')).toBe(text);
+    });
+
+    it('rejects unsafe keys, malformed patches and prototype fields', async () => {
+      expect((await patch({ a: { op: 'set', value: 1 } }, '_p/../secret')).statusCode).toBe(400);
+      expect((await patch({ a: { op: 'drop' } })).statusCode).toBe(400);
+      expect((await patch({ a: { op: 'items', upsert: [{ name: 'no id' }], remove: [] } })).statusCode).toBe(400);
+      expect((await patch({ constructor: { op: 'set', value: 1 } })).statusCode).toBe(400);
+      const res = await app.inject({
+        method: 'PATCH', url: '/api/storage/list', headers: { 'content-type': 'application/json' },
+        payload: '{"fields":{"__proto__":{"op":"set","value":1}}}',
+      });
+      expect(res.statusCode).toBe(400);
+      expect(fs.existsSync(file())).toBe(false);
+    });
+  });
 });

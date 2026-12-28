@@ -4,6 +4,7 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import { createProjectScopedStorage } from "@/lib/project-storage";
+import { registerProjectStore } from "@/lib/web-storage";
 import type { ScriptData, Shot, Episode, ScriptScene, ScriptCharacter, EpisodeRawScript, ProjectBackground, PromptLanguage, CalibrationStrictness, FilteredCharacterRecord, SeriesMeta } from "@/types/script";
 
 export type ParseStatus = "idle" | "parsing" | "ready" | "error";
@@ -1143,6 +1144,8 @@ export const useScriptStore = create<ScriptStore>()(
     }
   )
 );
+
+registerProjectStore(useScriptStore);
 
 export const useActiveScriptProject = (): ScriptProjectData | null => {
   return useScriptStore((state) => {

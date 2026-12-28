@@ -5,30 +5,17 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { detectMode } from '@/lib/runtime-mode';
 import { setAuth, clearAuth, getAuth, apiFetch, AuthError } from '@/lib/api-fetch';
 
-export function AuthGate({ children }: { children: ReactNode }) {
-  const mode = detectMode();
-  const [ready, setReady] = useState(() => mode !== 'web' || !!getAuth());
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(null);
+interface LoginFormProps {
+  onSuccess: () => void;
+  notice?: string;
+  initialPassword?: string;
+  initialError?: string | null;
+}
+
+export function LoginForm({ onSuccess, notice, initialPassword = '', initialError = null }: LoginFormProps) {
+  const [password, setPassword] = useState(initialPassword);
+  const [error, setError] = useState<string | null>(initialError);
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (mode !== 'web') { setReady(true); return; }
-    const pw = getAuth();
-    if (!pw) { setReady(false); return; }
-    // Validate stored password by pinging health
-    (async () => {
-      try {
-        const res = await apiFetch('/api/health');
-        setReady(res.ok);
-      } catch (e) {
-        if (e instanceof AuthError) { clearAuth(); setReady(false); }
-        else { setError('无法连接服务器'); }
-      }
-    })();
-  }, [mode]);
-
-  if (ready) return <>{children}</>;
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,8 +23,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
     setAuth(password);
     try {
       const res = await apiFetch('/api/health');
-      if (res.ok) setReady(true);
-      else { clearAuth(); setError('密码错误'); }
+      if (res.ok) onSuccess();
+      else { clearAuth(); setError('无法连接服务器,请重试'); }
     } catch (err) {
       clearAuth();
       setError(err instanceof AuthError ? '密码错误' : '登录失败,请重试');
@@ -50,6 +37,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     <div className="h-screen w-screen flex items-center justify-center bg-background">
       <form onSubmit={onSubmit} className="w-80 p-6 border rounded-lg space-y-4">
         <h1 className="text-lg font-semibold">魔因漫创</h1>
+        {notice && <p className="text-sm">{notice}</p>}
         <label className="block">
           <span className="text-sm">密码</span>
           <input
@@ -71,4 +59,37 @@ export function AuthGate({ children }: { children: ReactNode }) {
       </form>
     </div>
   );
+}
+
+export function AuthGate({ children }: { children: ReactNode }) {
+  const mode = detectMode();
+  // 已保存的密码要先验证，验证通过前不渲染 children，否则会用失效的密码去读取数据
+  const [status, setStatus] = useState<'checking' | 'login' | 'ready'>(() => {
+    if (mode !== 'web') return 'ready';
+    return getAuth() ? 'checking' : 'login';
+  });
+  const [savedPassword, setSavedPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (status !== 'checking') return;
+    (async () => {
+      const password = getAuth() ?? '';
+      try {
+        const res = await apiFetch('/api/health');
+        if (res.ok) { setStatus('ready'); return; }
+        throw new Error(`health check failed: ${res.status}`);
+      } catch (e) {
+        if (!(e instanceof AuthError)) {
+          setSavedPassword(password);
+          setError('无法连接服务器,请重试');
+        }
+        setStatus('login');
+      }
+    })();
+  }, [status]);
+
+  if (status === 'ready') return <>{children}</>;
+  if (status === 'checking') return null;
+  return <LoginForm onSuccess={() => setStatus('ready')} initialPassword={savedPassword} initialError={error} />;
 }
