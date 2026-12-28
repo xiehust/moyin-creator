@@ -170,11 +170,16 @@ function pickFeatureConfig(feature: AIFeature, requestedModel?: string): Feature
   return getFeatureConfig(feature) ?? all[0];
 }
 
+interface ResolvedFreedomConfig {
+  config: FeatureConfig | null;
+  source: string;
+}
+
 function resolveFreedomFeatureConfig(
   feature: 'freedom_image' | 'freedom_video',
   fallback: 'character_generation' | 'video_generation',
   requestedModel?: string,
-): { config: FeatureConfig | null; source: string } {
+): ResolvedFreedomConfig {
   const primary = pickFeatureConfig(feature, requestedModel);
   if (primary) return { config: primary, source: feature };
 
@@ -327,18 +332,15 @@ function detectFreedomVideoRoute(model: string, endpointTypes?: string[]): Freed
 export async function generateFreedomImage(
   params: FreedomImageParams
 ): Promise<GenerationResult> {
-  const { config } = resolveFreedomFeatureConfig('freedom_image', 'character_generation', params.model);
-  return freedomRetry(() => _generateFreedomImageInner(params), 'Image generation', config?.keyManager);
+  // 整个请求（含重试）只取一次配置：重复取会推进轮询，导致重试换到别的供应商、并把失败记到错误的 Key 上
+  const resolved = resolveFreedomFeatureConfig('freedom_image', 'character_generation', params.model);
+  return freedomRetry(() => _generateFreedomImageInner(params, resolved), 'Image generation', resolved.config?.keyManager);
 }
 
 async function _generateFreedomImageInner(
-  params: FreedomImageParams
+  params: FreedomImageParams,
+  { config, source: configSource }: ResolvedFreedomConfig,
 ): Promise<GenerationResult> {
-  const { config, source: configSource } = resolveFreedomFeatureConfig(
-    'freedom_image',
-    'character_generation',
-    params.model,
-  );
   if (!config) {
     const msg = getFeatureNotConfiguredMessage('character_generation');
     toast.error('自由板块图片生成未配置：请在设置中配置「自由板块-图片」或「图片生成」服务映射');
@@ -842,18 +844,15 @@ async function generateViaReplicateImageEndpoint(
 export async function generateFreedomVideo(
   params: FreedomVideoParams
 ): Promise<GenerationResult> {
-  const { config } = resolveFreedomFeatureConfig('freedom_video', 'video_generation', params.model);
-  return freedomRetry(() => _generateFreedomVideoInner(params), 'Video generation', config?.keyManager);
+  // 同 generateFreedomImage：整个请求（含重试）只取一次配置
+  const resolved = resolveFreedomFeatureConfig('freedom_video', 'video_generation', params.model);
+  return freedomRetry(() => _generateFreedomVideoInner(params, resolved), 'Video generation', resolved.config?.keyManager);
 }
 
 async function _generateFreedomVideoInner(
-  params: FreedomVideoParams
+  params: FreedomVideoParams,
+  { config, source: configSource }: ResolvedFreedomConfig,
 ): Promise<GenerationResult> {
-  const { config, source: configSource } = resolveFreedomFeatureConfig(
-    'freedom_video',
-    'video_generation',
-    params.model,
-  );
   if (!config) {
     const msg = getFeatureNotConfiguredMessage('video_generation');
     toast.error('自由板块视频生成未配置：请在设置中配置「自由板块-视频」或「视频生成」服务映射');

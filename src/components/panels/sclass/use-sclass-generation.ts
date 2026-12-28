@@ -354,12 +354,11 @@ export function useSClassGeneration() {
         let lastVideoError: Error | null = null;
 
         for (let attempt = 0; attempt < maxVideoAttempts; attempt++) {
-          const currentApiKey = keyManager.getCurrentKey() || "";
-          if (!currentApiKey) break;
+          if (!keyManager.getCurrentKey()) break;
 
           try {
             videoUrl = await callVideoGenerationApi(
-              currentApiKey,
+              featureConfig,
               prompt,
               duration,
               aspectRatio,
@@ -371,8 +370,6 @@ export function useSClassGeneration() {
                 });
                 options?.onProgress?.(mappedProgress);
               },
-              keyManager,
-              featureConfig.platform,
               videoResolution,
               videoRefUrls.length > 0 ? videoRefUrls : undefined,
               audioRefUrls.length > 0 ? audioRefUrls : undefined,
@@ -648,12 +645,11 @@ export function useSClassGeneration() {
         let lastVideoError: Error | null = null;
 
         for (let attempt = 0; attempt < maxVideoAttempts; attempt++) {
-          const currentApiKey = keyManager.getCurrentKey() || "";
-          if (!currentApiKey) break;
+          if (!keyManager.getCurrentKey()) break;
 
           try {
             videoUrl = await callVideoGenerationApi(
-              currentApiKey,
+              featureConfig,
               prompt,
               duration,
               singleAspectRatio,
@@ -661,8 +657,6 @@ export function useSClassGeneration() {
               (progress) => {
                 updateSingleShotVideo(sceneId, { videoProgress: progress });
               },
-              keyManager,
-              featureConfig.platform,
               singleVideoRes
             );
             lastVideoError = null;

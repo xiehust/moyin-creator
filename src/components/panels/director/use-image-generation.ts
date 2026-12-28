@@ -2,7 +2,7 @@
 // Licensed under AGPL-3.0-or-later. See LICENSE for details.
 // Commercial licensing available. See COMMERCIAL_LICENSE.md.
 import { useCharacterLibraryStore } from "@/stores/character-library-store";
-import { getFeatureConfig } from "@/lib/ai/feature-router";
+import { getFeatureConfig, type FeatureConfig } from "@/lib/ai/feature-router";
 import { imageUrlToBase64, submitGridImageRequest } from "@/lib/ai/image-generator";
 import { readImageAsBase64 } from "@/lib/image-storage";
 import type { SplitScene, ShotSizeType } from "@/stores/director-store";
@@ -86,25 +86,20 @@ export function getCharacterReferenceImages(
   return refs;
 }
 
-// Call image generation API
+// Call image generation API（供应商、地址、模型和 Key 全部取自传入的同一份 featureConfig）
 export async function callImageGenerationApi(
-  apiKey: string,
+  featureConfig: FeatureConfig,
   prompt: string,
   aspectRatio: '16:9' | '9:16',
   referenceImages: string[] = [],
   onProgress?: (progress: number) => void,
   signal?: AbortSignal,
 ): Promise<{ imageUrl: string; httpUrl: string }> {
-  const featureConfig = getImageApiConfig();
-  if (!featureConfig) {
-    throw new Error('请先在设置中配置图片生成服务映射');
-  }
-  const platform = featureConfig.platform;
   const model = featureConfig.models?.[0];
   if (!model) {
     throw new Error('请先在设置中配置图片生成模型');
   }
-  const apiKeyToUse = apiKey || featureConfig.keyManager?.getCurrentKey?.() || '';
+  const apiKeyToUse = featureConfig.keyManager.getCurrentKey() || '';
   if (!apiKeyToUse) {
     throw new Error('请先在设置中配置图片生成服务映射');
   }
