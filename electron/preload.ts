@@ -51,6 +51,7 @@ contextBridge.exposeInMainWorld('fileStorage', {
   getItem: (key: string) => ipcRenderer.invoke('file-storage-get', key),
   setItem: (key: string, value: string) => ipcRenderer.invoke('file-storage-set', key, value),
   removeItem: (key: string) => ipcRenderer.invoke('file-storage-remove', key),
+  backup: (key: string) => ipcRenderer.invoke('file-storage-backup', key),
   exists: (key: string) => ipcRenderer.invoke('file-storage-exists', key),
   listKeys: (prefix: string) => ipcRenderer.invoke('file-storage-list', prefix),
   listDirs: (prefix: string) => ipcRenderer.invoke('file-storage-list-dirs', prefix),

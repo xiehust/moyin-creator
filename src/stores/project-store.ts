@@ -3,7 +3,7 @@
 // Commercial licensing available. See COMMERCIAL_LICENSE.md.
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
-import { projectListStorage } from "@/lib/indexed-db-storage";
+import { isProjectList, projectListStorage } from "@/lib/indexed-db-storage";
 import { generateUUID } from "@/lib/utils";
 
 export const DEFAULT_FPS = 30;
@@ -177,76 +177,131 @@ async function discoverProjectsFromDisk(): Promise<void> {
   try {
     // 列出 _p/ 下所有子目录名（每个子目录名就是一个 projectId）
     const diskProjectIds = await window.fileStorage.listDirs('_p');
-    if (!diskProjectIds || diskProjectIds.length === 0) return;
+    const listed = useProjectStore.getState().projects;
+    const recovered = await describeProjects(withoutListed(diskProjectIds, listed));
+    if (recovered.length === 0) return;
 
-    const { projects } = useProjectStore.getState();
-    const knownIds = new Set(projects.map((p) => p.id));
-
-    const missingIds = diskProjectIds.filter((id) => !knownIds.has(id));
-    if (missingIds.length === 0) return;
-
+    useProjectStore.setState((state) => ({
+      projects: [...state.projects, ...recovered],
+    }));
     console.log(
-      `[ProjectStore] Found ${missingIds.length} projects on disk not in store:`,
-      missingIds.map((id) => id.substring(0, 8))
+      `[ProjectStore] Recovered ${recovered.length} projects from disk:`,
+      recovered.map((p) => `${p.id.substring(0, 8)}:${p.name}`)
     );
-
-    // 尝试从每个遗漏项目的 director / script store 文件中提取项目名
-    const recoveredProjects: Project[] = [];
-    for (const pid of missingIds) {
-      let name = `恢复的项目 (${pid.substring(0, 8)})`;
-      const createdAt = Date.now();
-
-      // 尝试从 script store 获取名称
-      try {
-        const scriptRaw = await window.fileStorage.getItem(`_p/${pid}/script-store`);
-        if (scriptRaw) {
-          const parsed = JSON.parse(scriptRaw);
-          const state = parsed?.state ?? parsed;
-          // script-store 的 projects 字段中可能有项目信息
-          if (state?.projects?.[pid]?.title) {
-            name = state.projects[pid].title;
-          }
-        }
-      } catch { /* ignore */ }
-
-      // 尝试从 director store 获取创建时间等信息
-      try {
-        const directorRaw = await window.fileStorage.getItem(`_p/${pid}/director-store`);
-        if (directorRaw) {
-          const parsed = JSON.parse(directorRaw);
-          const state = parsed?.state ?? parsed;
-          if (state?.projects?.[pid]?.screenplay) {
-            // 有剧本内容，说明确实是有效项目
-            const screenplay = state.projects[pid].screenplay;
-            if (!name.includes('恢复的项目')) {
-              // 已经有名称了，不覆盖
-            } else if (screenplay) {
-              // 用剧本前几个字做临时名称
-              const preview = screenplay.substring(0, 20).replace(/\n/g, ' ').trim();
-              if (preview) name = preview + '...';
-            }
-          }
-        }
-      } catch { /* ignore */ }
-
-      recoveredProjects.push({
-        id: pid,
-        name,
-        createdAt,
-        updatedAt: Date.now(),
-      });
-    }
-
-    if (recoveredProjects.length > 0) {
-      useProjectStore.setState((state) => ({
-        projects: [...state.projects, ...recoveredProjects],
-      }));
-      console.log(
-        `[ProjectStore] Recovered ${recoveredProjects.length} projects from disk:`,
-        recoveredProjects.map((p) => `${p.id.substring(0, 8)}:${p.name}`)
-      );
-    }
   } catch (err) {
     console.error('[ProjectStore] discoverProjectsFromDisk error:', err);
   }
+}
+
+const withoutListed = (ids: string[], listed: Project[]): string[] => {
+  const known = new Set(listed.map((p) => p.id));
+  return [...new Set(ids)].filter((id) => !known.has(id));
+};
+
+/** 为不在列表里的项目生成列表条目，尽量从数据里找出名称。 */
+async function describeProjects(missingIds: string[]): Promise<Project[]> {
+  if (!window.fileStorage) return [];
+
+  // 尝试从每个遗漏项目的 director / script store 文件中提取项目名
+  const recoveredProjects: Project[] = [];
+  for (const pid of missingIds) {
+    let name = `恢复的项目 (${pid.substring(0, 8)})`;
+    const createdAt = Date.now();
+
+    // 尝试从 script store 获取名称
+    try {
+      const scriptRaw = await window.fileStorage.getItem(`_p/${pid}/script-store`);
+      if (scriptRaw) {
+        const parsed = JSON.parse(scriptRaw);
+        const state = parsed?.state ?? parsed;
+        // script-store 的 projects 字段中可能有项目信息
+        if (state?.projects?.[pid]?.title) {
+          name = state.projects[pid].title;
+        }
+      }
+    } catch { /* ignore */ }
+
+    // 尝试从 director store 获取创建时间等信息
+    try {
+      const directorRaw = await window.fileStorage.getItem(`_p/${pid}/director-store`);
+      if (directorRaw) {
+        const parsed = JSON.parse(directorRaw);
+        const state = parsed?.state ?? parsed;
+        if (state?.projects?.[pid]?.screenplay) {
+          // 有剧本内容，说明确实是有效项目
+          const screenplay = state.projects[pid].screenplay;
+          if (!name.includes('恢复的项目')) {
+            // 已经有名称了，不覆盖
+          } else if (screenplay) {
+            // 用剧本前几个字做临时名称
+            const preview = screenplay.substring(0, 20).replace(/\n/g, ' ').trim();
+            if (preview) name = preview + '...';
+          }
+        }
+      }
+    } catch { /* ignore */ }
+
+    recoveredProjects.push({
+      id: pid,
+      name,
+      createdAt,
+      updatedAt: Date.now(),
+    });
+  }
+  return recoveredProjects;
+}
+
+const LIST_KEY = 'moyin-project-store';
+
+/** 迁移前的旧文件里出现过的项目 ID。迁移完成后旧文件已过时，还可能包含已删除的项目，不再使用。 */
+async function listUnmigratedProjectIds(): Promise<string[]> {
+  const files = window.fileStorage!;
+  if (await files.exists('_p/_migrated')) return [];
+  const ids: string[] = [];
+  for (const key of ['moyin-script-store', 'moyin-director-store', 'moyin-character-library', 'moyin-scene-store', 'moyin-media-store']) {
+    try {
+      const parsed = JSON.parse(await files.getItem(key) ?? '{}');
+      const state = parsed.state ?? parsed;
+      ids.push(...Object.keys(state.projects ?? {}));
+      for (const item of Object.values(state).filter(Array.isArray).flat()) {
+        if (typeof item?.projectId === 'string') ids.push(item.projectId);
+      }
+    } catch { /* 旧文件损坏，从其他文件里找 */ }
+  }
+  return ids;
+}
+
+/** 从损坏的列表文件里找出还完整的条目，保留原来的名称。 */
+function salvageProjects(raw: string): Project[] {
+  const entries = raw.match(/\{"id":"[^"]+","name":"(?:[^"\\]|\\.)*","createdAt":\d+,"updatedAt":\d+\}/g) ?? [];
+  return entries.flatMap((text) => {
+    try { return [JSON.parse(text) as Project]; } catch { return []; }
+  });
+}
+
+/**
+ * 桌面版：项目列表文件损坏、重试无效时的出路，由用户确认后执行。
+ * 先把损坏的文件原样另存，再根据文件里还能认出的条目和磁盘上的项目重建列表。
+ * 返回另存的文件名；文件已恢复正常、不需要重建时返回 null。任何一步失败都会抛错。
+ */
+export async function rebuildProjectList(): Promise<string | null> {
+  const files = window.fileStorage!;
+  const raw = await files.getItem(LIST_KEY);
+  if (raw !== null && isProjectList(raw)) {
+    await useProjectStore.persist.rehydrate();
+    return null;
+  }
+
+  const salvaged = salvageProjects(raw ?? '');
+  const ids = [...await files.listDirs('_p'), ...await listUnmigratedProjectIds()];
+  const projects = [...salvaged, ...await describeProjects(withoutListed(ids, salvaged))];
+
+  const backup = await files.backup(LIST_KEY);
+  if (!backup) throw new Error('无法另存损坏的文件，没有做任何改动');
+  const state = { projects, activeProjectId: projects[0]?.id ?? null };
+  if (!await files.setItem(LIST_KEY, JSON.stringify({ state, version: 0 }))) {
+    throw new Error(`无法写入新的项目列表。损坏的文件已另存为 ${backup}`);
+  }
+  await useProjectStore.persist.rehydrate();
+  return backup;
 }

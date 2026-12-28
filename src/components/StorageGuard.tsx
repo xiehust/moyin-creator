@@ -4,6 +4,7 @@
 /**
  * 存储故障提示。登录失效只在 Web 版出现。
  * - 读取失败：遮住界面，避免用户在空数据上继续编辑，提供重试。
+ *   桌面版的项目列表损坏且重试无效时，可以从磁盘找回项目。
  * - 登录失效：原地重新登录，内存里未保存的修改不会丢。
  * - 保存失败：保留修改，提示并提供重试。
  */
@@ -16,6 +17,7 @@ import { detectMode } from '@/lib/runtime-mode';
 import { useStorageStatus } from '@/lib/storage-status';
 import { hasUnsavedChanges } from '@/lib/web-storage';
 import { useMediaPanelStore } from '@/stores/media-panel-store';
+import { rebuildProjectList } from '@/stores/project-store';
 
 const LABELS: Record<string, string> = {
   'moyin-project-store': '项目列表',
@@ -34,6 +36,8 @@ const SAVE_TOAST = 'storage-save-failed';
 export function StorageGuard() {
   const { loadFailures, saveFailures, authExpired, dismissed } = useStorageStatus();
   const [retrying, setRetrying] = useState(false);
+  const [confirmingRebuild, setConfirmingRebuild] = useState(false);
+  const [rebuildError, setRebuildError] = useState<string | null>(null);
 
   const failed = Object.keys(loadFailures);
   const saveFailed = Object.keys(saveFailures).length > 0;
@@ -41,6 +45,20 @@ export function StorageGuard() {
   const retry = async () => {
     setRetrying(true);
     try { await retryStorage(); } finally { setRetrying(false); }
+  };
+
+  const rebuild = async () => {
+    setRetrying(true);
+    setRebuildError(null);
+    try {
+      const backup = await rebuildProjectList();
+      if (backup) toast.success('已找回项目', { description: `损坏的列表文件已另存为 ${backup}`, duration: 10_000 });
+    } catch (error) {
+      setRebuildError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setConfirmingRebuild(false);
+      setRetrying(false);
+    }
   };
 
   useEffect(() => {
@@ -75,6 +93,25 @@ export function StorageGuard() {
 
   // 项目列表或设置没读到时，返回列表也无法使用
   const canLeave = !failed.includes('moyin-project-store') && !failed.includes('moyin-app-settings');
+  const canRebuild = detectMode() === 'electron' && failed.includes('moyin-project-store');
+
+  if (canRebuild && confirmingRebuild) {
+    return (
+      <div role="alertdialog" aria-label="找回项目" className="fixed inset-0 z-[100] flex items-center justify-center bg-background/80">
+        <div className="w-96 space-y-4 rounded-lg border bg-background p-6">
+          <h1 className="text-lg font-semibold">从磁盘找回项目？</h1>
+          <p className="text-sm">
+            会先把损坏的列表文件原样另存，再根据磁盘上的项目重建列表。
+            项目内容不变，但部分项目的名称可能变成“恢复的项目”。
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" disabled={retrying} onClick={() => setConfirmingRebuild(false)}>取消</Button>
+            <Button onClick={rebuild} disabled={retrying}>{retrying ? '正在找回…' : '另存并找回'}</Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div role="alertdialog" aria-label="数据读取失败" className="fixed inset-0 z-[100] flex items-center justify-center bg-background/80">
@@ -85,7 +122,12 @@ export function StorageGuard() {
           为避免空数据覆盖原有内容，已暂停保存这些数据。
         </p>
         <p className="break-all text-xs text-muted-foreground">{[...new Set(Object.values(loadFailures))].join('；')}</p>
+        {canRebuild && <p className="text-sm">如果重试一直失败，可以从磁盘找回项目。</p>}
+        {rebuildError && <p className="break-all text-sm text-red-600">{rebuildError}</p>}
         <div className="flex justify-end gap-2">
+          {canRebuild && (
+            <Button variant="outline" disabled={retrying} onClick={() => setConfirmingRebuild(true)}>找回项目…</Button>
+          )}
           {canLeave && (
             <Button
               variant="outline"

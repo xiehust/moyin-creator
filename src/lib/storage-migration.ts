@@ -8,13 +8,43 @@
  *   _p/{projectId}/script.json, director.json, media.json, characters.json, scenes.json
  *   _shared/media.json, characters.json, scenes.json
  * 
- * Safe: creates new files first, then renames old files to .bak
- * Idempotent: checks _p/.migrated flag before running
+ * Safe: only creates files that do not exist yet; old files are never changed
+ * Idempotent: the _p/_migrated flag is written only after every step succeeded,
+ *   so an interrupted migration simply continues on next startup
  */
 
 import { fileStorage } from './indexed-db-storage';
+import { isObject } from './storage-diff';
+import { defaultProjectData as defaultScriptData } from '@/stores/script-store';
+import { defaultProjectData as defaultDirectorData } from '@/stores/director-store';
 
 const MIGRATION_FLAG_KEY = '_p/_migrated';
+
+/**
+ * 目标文件确认不存在时才写入。已有的文件（包括读不出来或损坏的）可能是更新的数据，一律不动。
+ * 写入失败时抛错，这样不会标记迁移完成，下次启动会接着做。
+ */
+async function writeIfMissing(key: string, value: string): Promise<boolean> {
+  if (await window.fileStorage!.exists(key)) return false;
+  if (!await window.fileStorage!.setItem(key, value)) throw new Error(`写入失败：${key}`);
+  return true;
+}
+
+/** 旧文件的内容；没有或已损坏时返回 null（重试也没有用），读取失败时抛错。 */
+async function readLegacy(legacyKey: string) {
+  const raw = await fileStorage.getItem(legacyKey);
+  if (!raw) {
+    console.log(`[Migration] ${legacyKey} not found, skipping.`);
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return { raw, state: parsed.state ?? parsed, version: parsed.version ?? 0 };
+  } catch (error) {
+    console.error(`[Migration] ${legacyKey} is corrupted, skipping:`, error);
+    return null;
+  }
+}
 
 /**
  * Run migration if needed. Should be called early in app initialization,
@@ -109,46 +139,34 @@ async function migrateRecordStore(
   storeName: string,
   projectIds: string[],
 ): Promise<void> {
-  const raw = await fileStorage.getItem(legacyKey);
-  if (!raw) {
-    console.log(`[Migration] ${legacyKey} not found, skipping.`);
+  const legacy = await readLegacy(legacyKey);
+  if (!legacy) return;
+  const { state, version } = legacy;
+  const projects = state.projects;
+
+  if (!projects || typeof projects !== 'object') {
+    console.log(`[Migration] ${legacyKey} has no projects record, skipping.`);
     return;
   }
 
-  try {
-    const parsed = JSON.parse(raw);
-    const state = parsed.state ?? parsed;
-    const projects = state.projects;
+  let migratedCount = 0;
+  for (const pid of Object.keys(projects)) {
+    const projectData = projects[pid];
+    if (!projectData) continue;
 
-    if (!projects || typeof projects !== 'object') {
-      console.log(`[Migration] ${legacyKey} has no projects record, skipping.`);
-      return;
-    }
-
-    let migratedCount = 0;
-    for (const pid of Object.keys(projects)) {
-      const projectData = projects[pid];
-      if (!projectData) continue;
-
-      const key = `_p/${pid}/${storeName}`;
-      const payload = JSON.stringify({
-        state: {
-          activeProjectId: pid,
-          projectData,
-          // For director-store, also include config
-          ...(state.config ? { config: state.config } : {}),
-        },
-        version: parsed.version ?? 0,
-      });
-
-      await fileStorage.setItem(key, payload);
-      migratedCount++;
-    }
-
-    console.log(`[Migration] ${legacyKey}: migrated ${migratedCount} projects to per-project files.`);
-  } catch (error) {
-    console.error(`[Migration] Failed to migrate ${legacyKey}:`, error);
+    const payload = JSON.stringify({
+      state: {
+        activeProjectId: pid,
+        projectData,
+        // For director-store, also include config
+        ...(state.config ? { config: state.config } : {}),
+      },
+      version,
+    });
+    if (await writeIfMissing(`_p/${pid}/${storeName}`, payload)) migratedCount++;
   }
+
+  console.log(`[Migration] ${legacyKey}: migrated ${migratedCount} projects to per-project files.`);
 }
 
 // ==================== Flat Array Store Migration ====================
@@ -165,76 +183,57 @@ async function migrateFlatStore(
   projectIds: string[],
   config: FlatMigrationConfig,
 ): Promise<void> {
-  const raw = await fileStorage.getItem(legacyKey);
-  if (!raw) {
-    console.log(`[Migration] ${legacyKey} not found, skipping.`);
-    return;
+  const legacy = await readLegacy(legacyKey);
+  if (!legacy) return;
+  const { state, version } = legacy;
+
+  // Collect shared items
+  const sharedState: Record<string, any[]> = {};
+  for (const key of config.arrayKeys) {
+    const arr = state[key] ?? [];
+    sharedState[key] = arr.filter((item: any) => config.sharedFilter(item, key));
   }
 
-  try {
-    const parsed = JSON.parse(raw);
-    const state = parsed.state ?? parsed;
-    const version = parsed.version ?? 0;
+  // Write shared file
+  const sharedKey = `_shared/${storeName}`;
+  await writeIfMissing(sharedKey, JSON.stringify({ state: sharedState, version }));
 
-    // Collect shared items
-    const sharedState: Record<string, any[]> = {};
+  // Group by projectId and write per-project files
+  let migratedCount = 0;
+  for (const pid of projectIds) {
+    const projectState: Record<string, any[]> = {};
+    let hasData = false;
+
     for (const key of config.arrayKeys) {
       const arr = state[key] ?? [];
-      sharedState[key] = arr.filter((item: any) => config.sharedFilter(item, key));
+      const projectItems = arr.filter((item: any) => {
+        // For folders, system folders go to shared (already handled above)
+        if (key === 'folders' && item.isSystem) return false;
+        return item[config.projectIdField] === pid;
+      });
+      projectState[key] = projectItems;
+      if (projectItems.length > 0) hasData = true;
     }
 
-    // Write shared file
-    const sharedKey = `_shared/${storeName}`;
-    await fileStorage.setItem(sharedKey, JSON.stringify({ state: sharedState, version }));
-
-    // Group by projectId and write per-project files
-    let migratedCount = 0;
-    for (const pid of projectIds) {
-      const projectState: Record<string, any[]> = {};
-      let hasData = false;
-
-      for (const key of config.arrayKeys) {
-        const arr = state[key] ?? [];
-        const projectItems = arr.filter((item: any) => {
-          // For folders, system folders go to shared (already handled above)
-          if (key === 'folders' && item.isSystem) return false;
-          return item[config.projectIdField] === pid;
-        });
-        projectState[key] = projectItems;
-        if (projectItems.length > 0) hasData = true;
-      }
-
-      if (hasData) {
-        const projectKey = `_p/${pid}/${storeName}`;
-        await fileStorage.setItem(projectKey, JSON.stringify({ state: projectState, version }));
-        migratedCount++;
-      }
+    if (hasData) {
+      const projectKey = `_p/${pid}/${storeName}`;
+      if (await writeIfMissing(projectKey, JSON.stringify({ state: projectState, version }))) migratedCount++;
     }
-
-    console.log(`[Migration] ${legacyKey}: migrated ${migratedCount} project files + 1 shared file.`);
-  } catch (error) {
-    console.error(`[Migration] Failed to migrate ${legacyKey}:`, error);
   }
+
+  console.log(`[Migration] ${legacyKey}: migrated ${migratedCount} project files + 1 shared file.`);
 }
 
 // ==================== Timeline Store Migration ====================
 
 async function migrateTimelineStore(activeProjectId: string): Promise<void> {
-  const raw = await fileStorage.getItem('moyin-timeline-store');
-  if (!raw) return;
+  const legacy = await readLegacy('moyin-timeline-store');
+  if (!legacy) return;
+  const { raw, state } = legacy;
 
-  try {
-    const parsed = JSON.parse(raw);
-    const state = parsed.state ?? parsed;
-    
-    // Timeline has no projectId - assign entire state to active project
-    if (state.clips && state.clips.length > 0) {
-      const key = `_p/${activeProjectId}/timeline`;
-      await fileStorage.setItem(key, raw);
-      console.log(`[Migration] Timeline: migrated ${state.clips.length} clips to project ${activeProjectId.substring(0, 8)}`);
-    }
-  } catch (error) {
-    console.error('[Migration] Failed to migrate timeline:', error);
+  // Timeline has no projectId - assign entire state to active project
+  if (state.clips && state.clips.length > 0 && await writeIfMissing(`_p/${activeProjectId}/timeline`, raw)) {
+    console.log(`[Migration] Timeline: migrated ${state.clips.length} clips to project ${activeProjectId.substring(0, 8)}`);
   }
 }
 
@@ -246,8 +245,8 @@ async function migrateTimelineStore(activeProjectId: string): Promise<void> {
  * Bug: switchProject() called setActiveProjectId() BEFORE rehydrate(), which triggered
  * persist writes that overwrote per-project files with empty/default data.
  * 
- * Recovery: compare per-project files against legacy monolithic files.
- * If legacy has richer data, overwrite the per-project file.
+ * Recovery: if the per-project file is missing or still holds only default values,
+ * and the legacy monolithic file has content, restore it from there.
  * 
  * This runs on every startup (fast: only reads and compares when needed).
  */
@@ -267,8 +266,8 @@ export async function recoverFromLegacy(): Promise<void> {
   try {
     // Recover Record-based stores
     const isDeleted = await findDeletedProjects();
-    await recoverRecordStore('moyin-script-store', 'script', isScriptDataRich, isDeleted);
-    await recoverRecordStore('moyin-director-store', 'director', isDirectorDataRich, isDeleted);
+    await recoverRecordStore('moyin-script-store', 'script', isScriptDataRich, defaultScriptData(), isDeleted);
+    await recoverRecordStore('moyin-director-store', 'director', isDirectorDataRich, defaultDirectorData(), isDeleted);
 
     console.log('[Recovery] Recovery check complete.');
   } catch (error) {
@@ -311,14 +310,43 @@ function isDirectorDataRich(data: any): boolean {
   return false;
 }
 
+/** 空值，或只含空值的对象 */
+const isBlank = (value: unknown): boolean =>
+  value === null || value === undefined || value === '' ||
+  (Array.isArray(value) ? value.length === 0 : isObject(value) && Object.values(value).every(isBlank));
+
 /**
- * Compare legacy monolithic store with per-project files.
- * If legacy has richer data for a project, restore it.
+ * 项目文件是否从没写过内容（只有默认值）。用户只要改过任何一项就不算，不能用旧数据替换。
+ * 读取失败时抛错；内容损坏也不算，留给用户处理。
+ */
+async function isUntouched(projectKey: string, defaults: object): Promise<boolean> {
+  const raw = await window.fileStorage!.getItem(projectKey);
+  if (raw === null) {
+    if (await window.fileStorage!.exists(projectKey)) throw new Error(`文件读取失败：${projectKey}`);
+    return true;
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    const state = parsed.state ?? parsed;
+    // 旧缺陷也可能只写下项目 ID，没有内容
+    if (!state.projectData) return Object.keys(state).every((key) => key === 'activeProjectId' || key === 'config' || isBlank(state[key]));
+    const known = new Map(Object.entries(defaults));
+    return Object.entries(state.projectData).every(([key, value]) =>
+      key === 'updatedAt' || isBlank(value) || JSON.stringify(value) === JSON.stringify(known.get(key)));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Restore projects from the legacy monolithic store when their per-project file
+ * is missing or was never filled in.
  */
 async function recoverRecordStore(
   legacyKey: string,
   storeName: string,
   isRich: (data: any) => boolean,
+  defaults: object,
   isDeleted: (projectId: string) => boolean,
 ): Promise<void> {
   // Read legacy monolithic file directly from file system (bypass indexed-db-storage adapter)
@@ -338,24 +366,15 @@ async function recoverRecordStore(
       const legacyData = projects[pid];
       if (!legacyData || !isRich(legacyData) || isDeleted(pid)) continue;
 
-      // Read current per-project file
       const projectKey = `_p/${pid}/${storeName}`;
-      const currentRaw = await window.fileStorage!.getItem(projectKey);
-
-      // Check if current per-project data is empty/default
-      let currentData: any = null;
-      if (currentRaw) {
-        try {
-          const currentParsed = JSON.parse(currentRaw);
-          const currentState = currentParsed.state ?? currentParsed;
-          currentData = currentState.projectData ?? currentState;
-        } catch {
-          // Corrupt file, will be overwritten
-        }
+      let untouched = false;
+      try {
+        untouched = await isUntouched(projectKey, defaults);
+      } catch (error) {
+        console.warn(`[Recovery] Skipping ${projectKey}:`, error);
       }
 
-      // If legacy has rich data but per-project doesn't, restore
-      if (!isRich(currentData)) {
+      if (untouched) {
         const payload = JSON.stringify({
           state: {
             activeProjectId: pid,

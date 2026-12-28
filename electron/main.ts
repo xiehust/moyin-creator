@@ -3,6 +3,7 @@
 // Commercial licensing available. See COMMERCIAL_LICENSE.md.
 import { app, BrowserWindow, ipcMain, protocol, net, dialog, shell } from 'electron'
 import path from 'node:path'
+import { backupFile, writeFileAtomic } from './safe-file'
 import fs from 'node:fs'
 import https from 'node:https'
 import http from 'node:http'
@@ -971,7 +972,7 @@ ipcMain.handle('file-storage-set', async (_event, key: string, value: string) =>
     // Ensure parent directory exists (supports nested keys like _p/xxx/script)
     const parentDir = path.dirname(filePath)
     ensureDir(parentDir)
-    fs.writeFileSync(filePath, value, 'utf-8')
+    writeFileAtomic(filePath, value)
     console.log(`Saved to file: ${filePath} (${Math.round(value.length / 1024)}KB)`)
     return true
   } catch (error) {
@@ -979,6 +980,10 @@ ipcMain.handle('file-storage-set', async (_event, key: string, value: string) =>
     return false
   }
 })
+
+// Keep a byte-for-byte copy of a damaged file before it gets replaced
+ipcMain.handle('file-storage-backup', async (_event, key: string) =>
+  backupFile(path.join(getDataDir(), `${key}.json`)))
 
 ipcMain.handle('file-storage-remove', async (_event, key: string) => {
   try {

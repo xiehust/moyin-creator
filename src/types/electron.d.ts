@@ -24,6 +24,8 @@ declare global {
       getItem: (key: string) => Promise<string | null>;
       setItem: (key: string, value: string) => Promise<boolean>;
       removeItem: (key: string) => Promise<boolean>;
+      /** 把文件原样另存到同一目录，返回新文件名；失败返回 null */
+      backup: (key: string) => Promise<string | null>;
       exists: (key: string) => Promise<boolean>;
       listKeys: (prefix: string) => Promise<string[]>;
       listDirs: (prefix: string) => Promise<string[]>;

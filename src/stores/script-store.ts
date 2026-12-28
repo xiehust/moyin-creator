@@ -152,7 +152,7 @@ const defaultInputDraft: ScriptInputDraft = {
   updatedAt: 0,
 };
 
-const defaultProjectData = (): ScriptProjectData => ({
+export const defaultProjectData = (): ScriptProjectData => ({
   rawScript: "",
   language: "涓枃",
   targetDuration: "60s",
