@@ -13,7 +13,7 @@ import { fileStorage } from './indexed-db-storage';
 import { useProjectStore, whenProjectsLoaded } from '@/stores/project-store';
 import { useAppSettingsStore } from '@/stores/app-settings-store';
 import { detectMode } from './runtime-mode';
-import { createWebProjectStorage, createWebSplitStorage } from './web-storage';
+import { createWebProjectStorage, createWebSplitStorage, load, loadedProject, refuseWrite } from './web-storage';
 
 // ==================== Helpers ====================
 
@@ -51,6 +51,55 @@ function getAllProjectIds(): string[] {
   }
 }
 
+// ==================== Load tracking (desktop) ====================
+
+/** store 名 → 已成功读取过的项目。只有这些项目的数据可以写。 */
+const loadedPids = new Map<string, Set<string>>();
+
+/**
+ * 读取文件。主进程读取出错时也返回 null，所以文件存在却读不到时要抛错，
+ * 不能当作“没有数据”。
+ */
+async function readStored(key: string): Promise<string | null> {
+  const data = await fileStorage.getItem(key);
+  if (data !== null || !window.fileStorage) return data;
+  const raw = await window.fileStorage.getItem(key);
+  if (raw === null && await window.fileStorage.exists(key)) throw new Error(`文件读取失败：${key}`);
+  return raw || null;
+}
+
+/** 包装 getItem：记录内存数据属于哪个项目；读取失败时登记故障，由 StorageGuard 提示。 */
+function trackLoad(read: (name: string) => Promise<string | null>): StateStorage['getItem'] {
+  return (name) => {
+    let pid: string | null = null;
+    return load(name, async () => {
+      await whenProjectsLoaded();
+      pid = getActiveProjectId();
+      const value = await read(name);
+      if (value) JSON.parse(value); // 内容损坏也算读取失败
+      return {
+        value,
+        commit: () => {
+          loadedProject.set(name, pid);
+          if (pid) loadedPids.set(name, (loadedPids.get(name) ?? new Set()).add(pid));
+        },
+      };
+    }, () => {
+      if (pid) loadedPids.get(name)?.delete(pid);
+      if (loadedProject.get(name) === pid) loadedProject.delete(name);
+    });
+  };
+}
+
+/** `pid` 为 null 表示读取时没有打开的项目。 */
+function canWrite(name: string, pid: string | null | undefined): pid is string | null {
+  if (pid === null) return true;
+  if (pid && !getAllProjectIds().includes(pid)) return false; // 项目已删除，不再生成它的文件
+  if (pid && loadedPids.get(name)?.has(pid)) return true;
+  if (!pid || pid === getActiveProjectId()) refuseWrite(name);
+  return false;
+}
+
 // ==================== Project-Scoped Storage ====================
 
 /**
@@ -65,7 +114,7 @@ export function createProjectScopedStorage(storeName: string): StateStorage {
     return createWebProjectStorage(storeName, { ready: whenProjectsLoaded, activeProjectId: getActiveProjectId });
   }
   return {
-    getItem: async (name: string): Promise<string | null> => {
+    getItem: trackLoad(async (name) => {
       // 等待 project-store 完成 rehydration，确保拿到正确的 activeProjectId
       // 否则启动时可能读到默认值 "default-project"，导致读错文件
       await whenProjectsLoaded();
@@ -74,13 +123,13 @@ export function createProjectScopedStorage(storeName: string): StateStorage {
       
       if (!pid) {
         console.warn(`[ProjectStorage] No activeProjectId, falling back to legacy key: ${name}`);
-        return fileStorage.getItem(name);
+        return readStored(name);
       }
 
       const projectKey = `_p/${pid}/${storeName}`;
       
       // Try project-scoped path first
-      const projectData = await fileStorage.getItem(projectKey);
+      const projectData = await readStored(projectKey);
       if (projectData) {
         console.log(`[ProjectStorage] Loaded ${storeName} for project ${pid.substring(0, 8)}`);
         return projectData;
@@ -88,8 +137,8 @@ export function createProjectScopedStorage(storeName: string): StateStorage {
 
       // Fall back to legacy monolithic file (pre-migration)
       console.log(`[ProjectStorage] Project file not found for ${storeName}, trying legacy key: ${name}`);
-      return fileStorage.getItem(name);
-    },
+      return readStored(name);
+    }),
 
     setItem: async (name: string, value: string): Promise<void> => {
       // Extract the intended project ID from the data being persisted.
@@ -97,6 +146,8 @@ export function createProjectScopedStorage(storeName: string): StateStorage {
       // even if getActiveProjectId() returns a different value due to race conditions
       // (e.g., during app startup when project-store hasn't rehydrated yet,
       //  or during project duplication when createProject changes the active ID).
+      // Data without a project ID (timeline) belongs to the project it was loaded for,
+      // which is not the active one after the active project was deleted.
       let dataProjectId: string | null = null;
       try {
         const parsed = JSON.parse(value);
@@ -105,10 +156,11 @@ export function createProjectScopedStorage(storeName: string): StateStorage {
           dataProjectId = state.activeProjectId;
         }
       } catch {
-        // If we can't parse the value, fall back to getActiveProjectId()
+        // If we can't parse the value, fall back to the loaded project
       }
 
-      const pid = dataProjectId || getActiveProjectId();
+      const pid = dataProjectId || loadedProject.get(name);
+      if (!canWrite(name, pid)) return;
       
       if (!pid) {
         // No project active, save to legacy location
@@ -178,7 +230,7 @@ export function createSplitStorage<T = any>(
     });
   }
   return {
-    getItem: async (name: string): Promise<string | null> => {
+    getItem: trackLoad(async (name) => {
       // 等待 project-store 完成 rehydration
       await whenProjectsLoaded();
 
@@ -186,19 +238,19 @@ export function createSplitStorage<T = any>(
       
       if (!pid) {
         console.warn(`[SplitStorage] No activeProjectId, falling back to legacy key: ${name}`);
-        return fileStorage.getItem(name);
+        return readStored(name);
       }
 
       const projectKey = `_p/${pid}/${storeName}`;
       const sharedKey = `_shared/${storeName}`;
       
       // Try to read current project's data
-      const projectRaw = await fileStorage.getItem(projectKey);
+      const projectRaw = await readStored(projectKey);
       
       // If project file doesn't exist, try legacy file (pre-migration)
       if (!projectRaw) {
         console.log(`[SplitStorage] Project file not found for ${storeName}, trying legacy key: ${name}`);
-        return fileStorage.getItem(name);
+        return readStored(name);
       }
 
       // Check if cross-project sharing is enabled
@@ -207,6 +259,11 @@ export function createSplitStorage<T = any>(
         const sharing = getResourceSharing();
         sharingEnabled = sharing[sharingKey];
       }
+      // Load shared data (items without projectId).
+      // 它会随每次保存写回，读取失败或内容损坏时要抛错，不能当作空数据继续
+      const sharedRaw = sharingEnabled ? await readStored(sharedKey) : null;
+      const sharedParsed = sharedRaw ? JSON.parse(sharedRaw) : null;
+      const sharedPayload: T | null = sharedParsed?.state ?? sharedParsed;
 
       try {
         const projectState = JSON.parse(projectRaw);
@@ -230,16 +287,6 @@ export function createSplitStorage<T = any>(
               // Skip corrupted project files
             }
           }
-
-          // Load shared data (items without projectId)
-          let sharedPayload: T | null = null;
-          try {
-            const sharedRaw = await fileStorage.getItem(sharedKey);
-            if (sharedRaw) {
-              const sharedParsed = JSON.parse(sharedRaw);
-              sharedPayload = sharedParsed?.state ?? sharedParsed;
-            }
-          } catch {}
 
           // Merge: shared → other projects → current project (last gets priority for currentFolderId etc.)
           let merged: T = mergeFn(null, sharedPayload);
@@ -265,10 +312,11 @@ export function createSplitStorage<T = any>(
         console.error(`[SplitStorage] Failed to parse/merge ${storeName}:`, error);
         return projectRaw;
       }
-    },
+    }),
 
     setItem: async (name: string, value: string): Promise<void> => {
-      const pid = getActiveProjectId();
+      const pid = loadedProject.get(name);
+      if (!canWrite(name, pid)) return;
       
       if (!pid) {
         await fileStorage.setItem(name, value);

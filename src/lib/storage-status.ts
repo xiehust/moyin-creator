@@ -2,8 +2,8 @@
 // Licensed under AGPL-3.0-or-later. See LICENSE for details.
 // Commercial licensing available. See COMMERCIAL_LICENSE.md.
 /**
- * Web 版存储状态：哪些数据没有读到、哪些修改没有存上。
- * 由 web-storage 更新，由 StorageGuard 展示。桌面版不使用。
+ * 存储状态：哪些数据没有读到、哪些修改没有存上（后者只用于 Web 版）。
+ * 由存储适配器更新，由 StorageGuard 展示。
  */
 import { create } from 'zustand';
 import { AuthError } from './api-fetch';
