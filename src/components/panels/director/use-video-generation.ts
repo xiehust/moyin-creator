@@ -1,7 +1,7 @@
 // Copyright (c) 2025 hotflow2024
 // Licensed under AGPL-3.0-or-later. See LICENSE for details.
 // Commercial licensing available. See COMMERCIAL_LICENSE.md.
-import { getFeatureConfig } from "@/lib/ai/feature-router";
+import { getFeatureConfig, type FeatureConfig } from "@/lib/ai/feature-router";
 import { uploadToImageHost, isImageHostConfigured } from "@/lib/image-host";
 import { saveVideoToLocal, readImageAsBase64 } from "@/lib/image-storage";
 import { normalizeUrl } from "./use-image-generation";
@@ -415,16 +415,19 @@ function sleepOrAbort(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-// Call video generation API — 根据模型自动路由到正确的 MemeFast API 格式
+/**
+ * Call video generation API — 根据模型自动路由到正确的 MemeFast API 格式
+ *
+ * 供应商、地址、模型和 Key 全部取自调用方传入的同一份 featureConfig。
+ * 这里不能再调用 getFeatureConfig：多供应商绑定时每取一次轮询就前进一步，会把 A 的 Key 发给 B。
+ */
 export async function callVideoGenerationApi(
-  apiKey: string,
+  featureConfig: FeatureConfig,
   prompt: string,
   duration: number,
   aspectRatio: string,
   imageWithRoles: Array<{ url: string; role: 'first_frame' | 'last_frame' }>,
   onProgress?: (progress: number) => void,
-  keyManager?: { getCurrentKey?: () => string | null; handleError: (status: number, errorText?: string) => boolean; getAvailableKeyCount: () => number; getTotalKeyCount: () => number },
-  platform?: string,
   videoResolution?: '480p' | '720p' | '1080p',
   /** Seedance 2.0: 视频引用 URL 列表 (运镜/动作复刻) */
   videoRefs?: string[],
@@ -437,16 +440,12 @@ export async function callVideoGenerationApi(
   /** 外部中止信号，用于停止生成时真正取消网络请求 */
   signal?: AbortSignal,
 ): Promise<string> {
-  const featureConfig = getFeatureConfig('video_generation');
-  const resolvedPlatform = platform || featureConfig?.platform;
-  if (!resolvedPlatform) {
-    throw new Error('请先在设置中配置视频生成服务映射');
-  }
-  const model = featureConfig?.models?.[0];
+  const { keyManager, platform } = featureConfig;
+  const model = featureConfig.models?.[0];
   if (!model) {
     throw new Error('请先在设置中配置视频生成模型');
   }
-  const videoBaseUrl = featureConfig?.baseUrl?.replace(/\/+$/, '');
+  const videoBaseUrl = featureConfig.baseUrl?.replace(/\/+$/, '');
   if (!videoBaseUrl) {
     throw new Error('请先在设置中配置视频生成服务映射');
   }
@@ -461,12 +460,12 @@ export async function callVideoGenerationApi(
 
   // 根据元数据/模型名检测 API 格式并路由，包裹重试（覆盖 429/503/529 等）
   const format = detectVideoApiFormat(model);
-  console.log('[VideoGen] Detected API format:', { model, format, platform: resolvedPlatform });
+  console.log('[VideoGen] Detected API format:', { model, format, platform });
 
   return retryOperation(() => {
     if (signal?.aborted) return Promise.reject(new Error('用户已取消'));
     // 每次重试动态取当前 key（keyManager.handleError 已 rotate，需要用新 key）
-    const currentApiKey = keyManager?.getCurrentKey?.() || apiKey;
+    const currentApiKey = keyManager.getCurrentKey() || featureConfig.apiKey;
     const keyHint = currentApiKey ? `${currentApiKey.substring(0, 8)}…` : '(none)';
     console.log(`[VideoGen] Using key: ${keyHint}, format: ${format}`);
     switch (format) {
@@ -489,7 +488,7 @@ export async function callVideoGenerationApi(
     baseDelay: 3000,
     retryOn429: true,
     onRetry: (attempt, delay) => {
-      const availableKeys = keyManager?.getAvailableKeyCount?.() ?? 1;
+      const availableKeys = keyManager.getAvailableKeyCount();
       console.warn(`[VideoGen] Retryable error, retrying in ${delay}ms... (Attempt ${attempt}/3, available keys: ${availableKeys})`);
     },
   });

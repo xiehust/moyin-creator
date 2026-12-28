@@ -62,7 +62,7 @@ import {
 import { generateScenePrompts } from "@/lib/storyboard/scene-prompt-generator";
 import { useAPIConfigStore } from "@/stores/api-config-store";
 import { parseApiKeys } from "@/lib/api-key-manager";
-import { getFeatureConfig, getFeatureNotConfiguredMessage } from "@/lib/ai/feature-router";
+import { getFeatureConfig, getFeatureNotConfiguredMessage, type FeatureConfig } from "@/lib/ai/feature-router";
 import { submitGridImageRequest } from "@/lib/ai/image-generator";
 import { uploadToImageHost, isImageHostConfigured } from "@/lib/image-host";
 import { saveVideoToLocal, readImageAsBase64 } from '@/lib/image-storage';
@@ -1748,7 +1748,7 @@ export function SplitScenes({ onBack, onGenerateVideos }: SplitScenesProps) {
 
       // 调用统一视频生成 API（自动路由到正确的 MemeFast 端点）
       const videoUrl = await callVideoGenerationApi(
-        apiKey,
+        featureConfig,
         fullPrompt,
         videoDuration,
         storyboardConfig.aspectRatio,
@@ -1756,8 +1756,6 @@ export function SplitScenes({ onBack, onGenerateVideos }: SplitScenesProps) {
         (progress) => {
           updateSplitSceneVideo(sceneId, { videoProgress: progress });
         },
-        keyManager,
-        platform,
         storyboardConfig.videoResolution as '480p' | '720p' | '1080p' | undefined,
         undefined,  // videoRefs
         undefined,  // audioRefs
@@ -2938,7 +2936,7 @@ export function SplitScenes({ onBack, onGenerateVideos }: SplitScenesProps) {
   const generateImageForSceneMerged = async (
     sceneId: number,
     prompt: string,
-    apiKey: string,
+    featureConfig: FeatureConfig,
     aspect: '16:9'|'9:16',
     isEndFrame: boolean,
     refUrls: string[],
@@ -2949,17 +2947,11 @@ export function SplitScenes({ onBack, onGenerateVideos }: SplitScenesProps) {
     } else {
       updateSplitSceneImageStatus(sceneId, { imageStatus: 'generating', imageProgress: 0, imageError: null });
     }
-    // 使用服务映射配置
-    const featureConfig = getFeatureConfig('character_generation');
-    if (!featureConfig) {
-      throw new Error('请先在设置中配置图片生成服务映射');
-    }
-    const platform = featureConfig.platform;
     const model = featureConfig.models?.[0];
     if (!model) {
       throw new Error('请先在设置中配置图片生成模型');
     }
-    const apiKeyToUse = apiKey || featureConfig.keyManager.getCurrentKey() || '';
+    const apiKeyToUse = featureConfig.keyManager.getCurrentKey() || '';
     if (!apiKeyToUse) {
       throw new Error('请先在设置中配置图片生成服务映射');
     }
