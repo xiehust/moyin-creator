@@ -3,7 +3,7 @@
 // Commercial licensing available. See COMMERCIAL_LICENSE.md.
 /**
  * Web 版的 Zustand 存储适配器。
- * 桌面版有自己的适配器（project-storage.ts），只共用这里的读取状态和“没读到就不写”的保护。
+ * 桌面版（project-storage.ts）共用角色/场景/素材的适配器，以及“没读到就不写”的保护。
  *
  * 多人共用一个 server，而 persist 每次都会写出内存里的整份数据，所以这里保证：
  * - 没有成功读到的数据不能写。404 是“没有数据”，其他错误是“读取失败”。
@@ -13,7 +13,7 @@
  */
 import type { StateStorage } from 'zustand/middleware';
 import { createHttpStorage } from './storage-backends/http-storage';
-import { diffState, isObject, type JsonObject } from './storage-diff';
+import { diffState, isObject, type JsonObject, type StoragePatch } from './storage-diff';
 import {
   clearLoadFailure, clearSaveFailure, reportLoadFailure, reportSaveFailure, useStorageStatus,
 } from './storage-status';
@@ -69,13 +69,16 @@ class WholeDoc extends Doc<string | null> {
 /** 按条目写入（项目列表、角色、场景、素材）。 */
 class EntriesDoc extends Doc<JsonObject> {
   /** `stored` 为 false 表示服务器上没有这个文件，首次写入要带上全部内容。 */
-  constructor(key: string, base: JsonObject, private stored: boolean) { super(key, base); }
+  constructor(
+    key: string, base: JsonObject, private stored: boolean,
+    private patch: SplitBackend['patchItem'] = http.patchItem,
+  ) { super(key, base); }
 
   isDirty() { return diffState(this.base, this.desired) !== null; }
 
   protected async send(target: JsonObject) {
     const fields = diffState(this.stored ? this.base : null, target);
-    if (fields) await http.patchItem(this.key, { version: 0, fields });
+    if (fields) await this.patch(this.key, { version: 0, fields });
     this.stored = true;
   }
 }
@@ -96,7 +99,7 @@ export function hasUnsavedChanges(): boolean {
 // ==================== 读取 ====================
 
 class UnsavedChangesError extends Error {
-  constructor() { super('之前的修改还没有保存到服务器'); }
+  constructor() { super('之前的修改还没有保存'); }
 }
 
 const loadSeq = new Map<string, number>();
@@ -205,6 +208,8 @@ export interface ProjectContext {
   activeProjectId: () => string | null;
   /** 除当前项目外需要一起读取的项目（跨项目共享）。 */
   sharedProjectIds?: () => string[];
+  /** 项目是否还在列表里。提供时，不再写入已删除项目的文件。 */
+  projectExists?: (projectId: string) => boolean;
 }
 
 /** 整个 store 属于当前项目：_p/{projectId}/{storeName} */
@@ -255,9 +260,34 @@ interface SplitRules {
   merge(projectData: unknown, sharedData: unknown): unknown;
 }
 
+/** 读写各个文件的方式；默认通过 server，桌面版直接读写本地文件。 */
+export interface SplitBackend {
+  /** 没有文件时返回 null，读取失败时抛错。 */
+  getItem: (key: string) => Promise<string | null>;
+  patchItem: (key: string, patch: StoragePatch) => Promise<void>;
+  /** 其他项目的文件读不出来时跳过它，而不是让当前项目也打不开。 */
+  skipUnreadableProjects?: boolean;
+}
+
+const httpBackend: SplitBackend = {
+  getItem: async (key) => http.getItem(key),
+  patchItem: http.patchItem,
+};
+
+const mapLists = (state: JsonObject, map: (items: unknown[], field: string) => unknown[]): JsonObject =>
+  Object.fromEntries(Object.entries(state).map(([field, v]) => [field, Array.isArray(v) ? map(v, field) : v]));
+
+/**
+ * 项目目录下的条目都属于这个项目。旧版复制项目时没有改 projectId，
+ * 副本里的条目仍标着原项目，保存时会写进原项目的文件，所以读取时按目录纠正。
+ */
+const withOwner = (state: JsonObject, projectId: string): JsonObject =>
+  mapLists(state, (items) => items.map((item) =>
+    isObject(item) && !item.isSystem && item.projectId !== projectId ? { ...item, projectId } : item));
+
 /** 条目分别属于各项目或共享库：_p/{projectId}/{storeName} 和 _shared/{storeName} */
 export function createWebSplitStorage(
-  storeName: string, { split, merge }: SplitRules, context: ProjectContext,
+  storeName: string, { split, merge }: SplitRules, context: ProjectContext, backend: SplitBackend = httpBackend,
 ): StateStorage {
   const sharedKey = `_shared/${storeName}`;
   const keyOf = (pid: string) => `_p/${pid}/${storeName}`;
@@ -284,27 +314,54 @@ export function createWebSplitStorage(
       if (!activeId) return { value: null, commit: () => { loadedProject.set(name, null); } };
 
       const others = (context.sharedProjectIds?.() ?? []).filter((id) => id !== activeId);
-      const projectIds = [...others, activeId];
       const files = await readSettled(isOurs, async () => {
-        const keys = [sharedKey, ...projectIds.map(keyOf)];
-        const raws = await Promise.all(keys.map((key) => http.getItem(key)));
-        return new Map(keys.map((key, i) => [key, raws[i] ? parseState(raws[i]) : null]));
+        const result = new Map<string, JsonObject | null>();
+        await Promise.all([sharedKey, ...[...others, activeId].map(keyOf)].map(async (key) => {
+          try {
+            const raw = await backend.getItem(key);
+            result.set(key, raw ? parseState(raw) : null);
+          } catch (error) {
+            if (!backend.skipUnreadableProjects || key === sharedKey || key === keyOf(activeId)) throw error;
+            console.warn(`[Storage] 跳过读不出来的文件 ${key}:`, error);
+          }
+        }));
+        return result;
       });
+      const projectIds = [...others, activeId].filter((pid) => files.has(keyOf(pid)));
 
       // 迁移前的整份旧文件：只补上还没有独立文件的部分
-      const legacyRaw = [...files.values()].includes(null) ? await http.getItem(name) : null;
+      const legacyRaw = [...files.values()].includes(null) ? await backend.getItem(name) : null;
       const legacy = legacyRaw ? merge(null, parseState(legacyRaw)) : null;
 
-      let state = merge(null, files.get(sharedKey) ?? (legacy && split(legacy, activeId).sharedData));
-      for (const pid of projectIds) {
-        state = merge(files.get(keyOf(pid)) ?? (legacy && split(legacy, pid).projectData), state);
+      // 旧版复制出来的项目与原项目的条目 id 相同，而 store 按 id 修改条目，同时放进内存会一起被改。
+      // 每个 id 只保留一处：当前项目优先，其次是较早的项目（新项目排在列表前面）。没放进内存的条目不会被写。
+      const seen = new Set<string>();
+      const withoutTwins = (part: unknown): unknown => {
+        if (!isObject(part)) return part;
+        const claimed: string[] = [];
+        const visible = mapLists(part, (items, field) => items.filter((item) => {
+          if (!isObject(item) || typeof item.id !== 'string') return true;
+          const key = `${field}/${item.id}`;
+          claimed.push(key);
+          return !seen.has(key);
+        }));
+        claimed.forEach((key) => seen.add(key));
+        return visible;
+      };
+      const projectParts = new Map<string, unknown>();
+      for (const pid of [...projectIds].reverse()) {
+        const file = files.get(keyOf(pid));
+        projectParts.set(pid, withoutTwins(file ? withOwner(file, pid) : legacy && split(legacy, pid).projectData));
       }
+
+      let state = merge(null, withoutTwins(files.get(sharedKey) ?? (legacy && split(legacy, activeId).sharedData)));
+      for (const pid of projectIds) state = merge(projectParts.get(pid), state);
       return {
         value: JSON.stringify({ state, version: 0 }),
         commit: () => {
           const parts = splitByFile(toPersisted(name, state as JsonObject).state, activeId, projectIds);
           for (const key of [...entriesDocs.keys()].filter(isOurs)) entriesDocs.delete(key);
-          for (const [key, base] of parts) entriesDocs.set(key, new EntriesDoc(key, base, files.get(key) != null));
+          for (const [key, base] of parts) entriesDocs.set(key, new EntriesDoc(key, base, files.get(key) != null, backend.patchItem));
           includedProjects = projectIds;
           loadedProject.set(name, activeId);
         },
@@ -315,16 +372,18 @@ export function createWebSplitStorage(
       const activeId = loadedProject.get(name);
       if (activeId === null) return;
       if (activeId === undefined) return refuseWrite(name);
+      const exists = (pid: string) => context.projectExists?.(pid) ?? true;
+      if (!exists(activeId)) return; // 内存里是已删项目的数据，等打开其他项目时重新读取
 
       const state = parseState(value);
       const projectIds = new Set(includedProjects);
       for (const item of Object.values(state).filter(Array.isArray).flat()) {
         if (typeof item?.projectId === 'string') projectIds.add(item.projectId);
       }
-      const touched = [...splitByFile(state, activeId, projectIds)].map(([key, desired]) => {
+      const touched = [...splitByFile(state, activeId, [...projectIds].filter(exists))].map(([key, desired]) => {
         // 没有读过的项目以空内容为基准，只会新增条目
         const empty = Object.fromEntries(Object.keys(desired).map((k) => [k, []]));
-        const doc = entriesDocs.get(key) ?? new EntriesDoc(key, empty, false);
+        const doc = entriesDocs.get(key) ?? new EntriesDoc(key, empty, false, backend.patchItem);
         entriesDocs.set(key, doc);
         doc.desired = desired;
         return doc;

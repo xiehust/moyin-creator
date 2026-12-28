@@ -31,20 +31,23 @@ export function applyStoragePatch(raw: string | null, patch: StoragePatch): stri
       if (current !== undefined && !Array.isArray(current)) {
         throw new StoragePatchConflict(`stored field is not an array: ${field}`);
       }
-      const pending = new Map(change.upsert.map((item) => [item.id, item]));
+      // An id may occur more than once in a file; all its entries are replaced as a group
+      const pending = new Map<string, unknown[]>();
+      for (const item of change.upsert) pending.set(item.id, [...(pending.get(item.id) ?? []), item]);
+      const replaced = new Set(pending.keys());
       const removed = new Set(change.remove);
       const next: unknown[] = [];
       for (const item of current ?? []) {
         const id = isRecord(item) && typeof item.id === 'string' ? item.id : null;
         if (id !== null && removed.has(id)) continue;
-        if (id !== null && pending.has(id)) {
-          next.push(pending.get(id));
+        if (id !== null && replaced.has(id)) {
+          next.push(...(pending.get(id) ?? []));
           pending.delete(id);
         } else {
           next.push(item);
         }
       }
-      state[field] = [...next, ...pending.values()];
+      state[field] = [...next, ...[...pending.values()].flat()];
     } else {
       if (current !== undefined && !isRecord(current)) {
         throw new StoragePatchConflict(`stored field is not an object: ${field}`);

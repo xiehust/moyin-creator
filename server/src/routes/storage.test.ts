@@ -139,6 +139,13 @@ describe('storageRoutes', () => {
       });
     });
 
+    it('replaces entries sharing an id as a group instead of collapsing them', async () => {
+      fs.writeFileSync(file(), JSON.stringify({ state: { projects: [{ id: 'a', n: 1 }, { id: 'b' }, { id: 'a', n: 2 }] } }));
+      await patch({ projects: { op: 'items', upsert: [{ id: 'a', n: 1 }, { id: 'a', n: 3 }], remove: [] } });
+      expect(JSON.parse(fs.readFileSync(file(), 'utf-8')).state.projects)
+        .toEqual([{ id: 'a', n: 1 }, { id: 'a', n: 3 }, { id: 'b' }]);
+    });
+
     it('creates the document when missing', async () => {
       await patch({ projects: { op: 'items', upsert: [{ id: 'a' }], remove: [] } }, '_p/x/characters');
       expect(JSON.parse(fs.readFileSync(path.join(dataDir, '_p/x/characters.json'), 'utf-8')))

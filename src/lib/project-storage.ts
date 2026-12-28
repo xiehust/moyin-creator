@@ -13,7 +13,10 @@ import { fileStorage } from './indexed-db-storage';
 import { useProjectStore, whenProjectsLoaded } from '@/stores/project-store';
 import { useAppSettingsStore } from '@/stores/app-settings-store';
 import { detectMode } from './runtime-mode';
-import { createWebProjectStorage, createWebSplitStorage, load, loadedProject, refuseWrite } from './web-storage';
+import { applyChanges } from './storage-diff';
+import {
+  createWebProjectStorage, createWebSplitStorage, load, loadedProject, refuseWrite, type SplitBackend,
+} from './web-storage';
 
 // ==================== Helpers ====================
 
@@ -68,6 +71,24 @@ async function readStored(key: string): Promise<string | null> {
   return raw || null;
 }
 
+const isListedProject = (pid: string): boolean => getAllProjectIds().includes(pid);
+
+/** 角色/场景/素材的本地读写：只把改动的条目合并进文件，文件里的其他内容保持原样。 */
+const localBackend: SplitBackend = {
+  getItem: readStored,
+  patchItem: async (key, { version, fields }) => {
+    const raw = await readStored(key);
+    const saved = raw ? JSON.parse(raw) : { version };
+    const wrapped = !raw || 'state' in saved;
+    const state = applyChanges(wrapped ? saved.state ?? null : saved, fields);
+    // 读取期间项目可能已被删除，不能再生成它的目录
+    const [, pid] = key.match(/^_p\/([^/]+)\//) ?? [];
+    if (pid && !isListedProject(pid)) return;
+    await fileStorage.setItem(key, JSON.stringify(wrapped ? { ...saved, state } : state));
+  },
+  skipUnreadableProjects: true,
+};
+
 /** 包装 getItem：记录内存数据属于哪个项目；读取失败时登记故障，由 StorageGuard 提示。 */
 function trackLoad(read: (name: string) => Promise<string | null>): StateStorage['getItem'] {
   return (name) => {
@@ -94,7 +115,7 @@ function trackLoad(read: (name: string) => Promise<string | null>): StateStorage
 /** `pid` 为 null 表示读取时没有打开的项目。 */
 function canWrite(name: string, pid: string | null | undefined): pid is string | null {
   if (pid === null) return true;
-  if (pid && !getAllProjectIds().includes(pid)) return false; // 项目已删除，不再生成它的文件
+  if (pid && !isListedProject(pid)) return false; // 项目已删除，不再生成它的文件
   if (pid && loadedPids.get(name)?.has(pid)) return true;
   if (!pid || pid === getActiveProjectId()) refuseWrite(name);
   return false;
@@ -222,158 +243,11 @@ export function createSplitStorage<T = any>(
   mergeFn: MergeFn<T>,
   sharingKey?: 'shareCharacters' | 'shareScenes' | 'shareMedia',
 ): StateStorage {
-  if (detectMode() === 'web') {
-    return createWebSplitStorage(storeName, { split: splitFn, merge: mergeFn }, {
-      ready: whenProjectsLoaded,
-      activeProjectId: getActiveProjectId,
-      sharedProjectIds: () => (sharingKey && getResourceSharing()[sharingKey] ? getAllProjectIds() : []),
-    });
-  }
-  return {
-    getItem: trackLoad(async (name) => {
-      // 等待 project-store 完成 rehydration
-      await whenProjectsLoaded();
-
-      const pid = getActiveProjectId();
-      
-      if (!pid) {
-        console.warn(`[SplitStorage] No activeProjectId, falling back to legacy key: ${name}`);
-        return readStored(name);
-      }
-
-      const projectKey = `_p/${pid}/${storeName}`;
-      const sharedKey = `_shared/${storeName}`;
-      
-      // Try to read current project's data
-      const projectRaw = await readStored(projectKey);
-      
-      // If project file doesn't exist, try legacy file (pre-migration)
-      if (!projectRaw) {
-        console.log(`[SplitStorage] Project file not found for ${storeName}, trying legacy key: ${name}`);
-        return readStored(name);
-      }
-
-      // Check if cross-project sharing is enabled
-      let sharingEnabled = false;
-      if (sharingKey) {
-        const sharing = getResourceSharing();
-        sharingEnabled = sharing[sharingKey];
-      }
-      // Load shared data (items without projectId).
-      // 它会随每次保存写回，读取失败或内容损坏时要抛错，不能当作空数据继续
-      const sharedRaw = sharingEnabled ? await readStored(sharedKey) : null;
-      const sharedParsed = sharedRaw ? JSON.parse(sharedRaw) : null;
-      const sharedPayload: T | null = sharedParsed?.state ?? sharedParsed;
-
-      try {
-        const projectState = JSON.parse(projectRaw);
-        const projectPayload = projectState?.state ?? projectState;
-
-        if (sharingEnabled) {
-          // Cross-project sharing ON: load ALL projects' data + shared
-          const allPids = getAllProjectIds();
-          const otherPayloads: T[] = [];
-          
-          for (const otherPid of allPids) {
-            if (otherPid === pid) continue; // Current project already loaded
-            const otherKey = `_p/${otherPid}/${storeName}`;
-            try {
-              const otherRaw = await fileStorage.getItem(otherKey);
-              if (otherRaw) {
-                const otherParsed = JSON.parse(otherRaw);
-                otherPayloads.push(otherParsed?.state ?? otherParsed);
-              }
-            } catch {
-              // Skip corrupted project files
-            }
-          }
-
-          // Merge: shared → other projects → current project (last gets priority for currentFolderId etc.)
-          let merged: T = mergeFn(null, sharedPayload);
-          for (const pd of otherPayloads) {
-            merged = mergeFn(pd, merged);
-          }
-          merged = mergeFn(projectPayload, merged);
-
-          console.log(`[SplitStorage] Loaded ${storeName}: ${allPids.length} projects merged (sharing ON)`);
-          return JSON.stringify({
-            state: merged,
-            version: projectState?.version ?? 0,
-          });
-        } else {
-          // Cross-project sharing OFF: only current project's data
-          console.log(`[SplitStorage] Loaded ${storeName}: project-only for ${pid.substring(0, 8)} (sharing OFF)`);
-          return JSON.stringify({
-            state: projectPayload,
-            version: projectState?.version ?? 0,
-          });
-        }
-      } catch (error) {
-        console.error(`[SplitStorage] Failed to parse/merge ${storeName}:`, error);
-        return projectRaw;
-      }
-    }),
-
-    setItem: async (name: string, value: string): Promise<void> => {
-      const pid = loadedProject.get(name);
-      if (!canWrite(name, pid)) return;
-      
-      if (!pid) {
-        await fileStorage.setItem(name, value);
-        return;
-      }
-
-      try {
-        const parsed = JSON.parse(value);
-        const state = parsed.state ?? parsed;
-        const version = parsed.version ?? 0;
-
-        // Collect ALL unique projectIds from the state.
-        // When sharing is ON, the store may contain items from other projects
-        // that were modified (e.g. adding a variation to a character from another project).
-        // We must write each project's data back to its own file.
-        const allPids = new Set<string>([pid]);
-        for (const val of Object.values(state as Record<string, unknown>)) {
-          if (Array.isArray(val)) {
-            for (const item of val) {
-              if (item && typeof item === 'object' && 'projectId' in item &&
-                  typeof (item as any).projectId === 'string') {
-                allPids.add((item as any).projectId);
-              }
-            }
-          }
-        }
-
-        // Write each project's data to its respective file
-        for (const projectId of allPids) {
-          const { projectData } = splitFn(state as T, projectId);
-          const key = `_p/${projectId}/${storeName}`;
-          const payload = JSON.stringify({ state: projectData, version });
-          await fileStorage.setItem(key, payload);
-        }
-
-        // Write shared data (items without projectId)
-        const { sharedData } = splitFn(state as T, pid);
-        const sharedKey = `_shared/${storeName}`;
-        const sharedPayload = JSON.stringify({ state: sharedData, version });
-        await fileStorage.setItem(sharedKey, sharedPayload);
-        
-        console.log(`[SplitStorage] Saved ${storeName} to ${allPids.size} project(s) + shared`);
-      } catch (error) {
-        console.error(`[SplitStorage] Failed to split ${storeName}, saving to legacy:`, error);
-        await fileStorage.setItem(name, value);
-      }
-    },
-
-    removeItem: async (name: string): Promise<void> => {
-      const pid = getActiveProjectId();
-      if (!pid) {
-        await fileStorage.removeItem(name);
-        return;
-      }
-      const projectKey = `_p/${pid}/${storeName}`;
-      await fileStorage.removeItem(projectKey);
-      // Note: shared data is NOT removed when a single project's data is removed
-    },
-  };
+  const isWeb = detectMode() === 'web';
+  return createWebSplitStorage(storeName, { split: splitFn, merge: mergeFn }, {
+    ready: whenProjectsLoaded,
+    activeProjectId: getActiveProjectId,
+    sharedProjectIds: () => (sharingKey && getResourceSharing()[sharingKey] ? getAllProjectIds() : []),
+    projectExists: isWeb ? undefined : isListedProject,
+  }, isWeb ? undefined : localBackend);
 }

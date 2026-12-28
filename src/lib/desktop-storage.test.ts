@@ -145,7 +145,8 @@ beforeEach(() => {
     exists: async (key: string) => fs.existsSync(fileOf(key)),
     listKeys: async (prefix: string) => (fs.existsSync(path.join(dataDir, prefix))
       ? fs.readdirSync(path.join(dataDir, prefix)).map((file) => `${prefix}/${file.replace('.json', '')}`) : []),
-    listDirs: async () => (fs.existsSync(path.join(dataDir, '_p')) ? fs.readdirSync(path.join(dataDir, '_p')) : []),
+    listDirs: async () => (fs.existsSync(path.join(dataDir, '_p'))
+      ? fs.readdirSync(path.join(dataDir, '_p'), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name) : []),
     removeDir: async (prefix: string) => { fs.rmSync(path.join(dataDir, prefix), { recursive: true, force: true }); return true; },
   };
   put('moyin-project-store', {
@@ -200,13 +201,10 @@ describe('桌面版存储', () => {
         "_p/NEW/director",
         "_p/NEW/sclass",
         "_p/NEW/script",
-        "_p/project-1/characters",
-        "_p/project-1/media",
         "_p/project-2/characters",
         "_p/project-2/director",
         "_p/project-2/sclass",
         "_p/project-2/script",
-        "_shared/characters",
         "_shared/media",
         "moyin-project-store",
       ]
@@ -314,7 +312,7 @@ const SPLIT = Object.keys(LISTS) as (keyof typeof LISTS)[];
 const snapshot = (dir: string) => Object.fromEntries(SPLIT.map((store) => [store, read(`${dir}/${store}`)]));
 
 function putItems(dir: string, prefix: string, extra: Partial<Item>) {
-  const item = (kind: string) => ({ id: `${kind}-${prefix}`, name: `${kind}-${prefix}`, ...extra });
+  const item = (kind: string) => ({ id: `${kind}-${prefix}`, name: `${kind} ${prefix}`, ...extra });
   put(`${dir}/characters`, { folders: [], characters: [{ ...item('c'), views: [], variations: [] }], currentFolderId: null });
   put(`${dir}/scenes`, { scenes: [item('s')], folders: [] });
   put(`${dir}/media`, { mediaFiles: [{ ...item('m'), type: 'image' }], folders: [] });
@@ -325,9 +323,12 @@ function putProjects(ids: string[], activeProjectId = ids[0]) {
 }
 
 type App = Awaited<ReturnType<typeof startApp>>;
-/** 把当前能看到的、名称为 kind-prefix 的角色、场景、素材各改一个名字。 */
-async function renameAll(app: App, prefix: string, to: string) {
-  const find = (items: { id: string; name: string }[], kind: string) => items.find((i) => i.name === `${kind}-${prefix}`)!.id;
+/** 把当前能看到的、属于 prefix 的角色、场景、素材各改一个名字。 */
+async function renameAll(app: App, prefix: string, to: string, owner = prefix) {
+  const find = (items: { id: string; name: string; projectId?: string }[], kind: string) => {
+    const named = items.filter((i) => i.name === `${kind} ${prefix}`);
+    return (named.find((i) => i.projectId === owner) ?? named[0]).id;
+  };
   app.characters.getState().updateCharacter(find(app.characters.getState().characters, 'c'), { name: to });
   app.scenes.getState().updateScene(find(app.scenes.getState().scenes, 's'), { name: to });
   app.media.getState().renameMediaFile(find(app.media.getState().mediaFiles, 'm'), to);
@@ -354,7 +355,7 @@ describe.each([['开启', true], ['关闭', false]])('项目之间的数据互�
     const copy = await app.duplicate(P1);
     const original = snapshot(`_p/${P1}`);
     await app.open(copy);
-    await renameAll(app, P1, '副本改过');
+    await renameAll(app, P1, '副本改过', copy);
     await app.addItems(copy);
 
     expect(snapshot(`_p/${P1}`)).toEqual(original);
@@ -406,6 +407,22 @@ describe.each([['开启', true], ['关闭', false]])('项目之间的数据互�
       for (const store of SPLIT) expect(namesOf(`_p/${P2}/${store}`)).toEqual(['new']);
     });
 
+    it('旧版已把两份同 id 的内容混进原项目时，两份都保留', async () => {
+      const entry = (name: string, notes: string) => ({ id: 'dup', name, notes, projectId: P1, views: [], variations: [] });
+      put(`_p/${P1}/characters`, {
+        folders: [], currentFolderId: null,
+        characters: [entry('原来的', '原备注'), { ...entry('其他', ''), id: 'other' }, entry('混进来的', '副本备注')],
+      });
+      const app = await startApp();
+      app.characters.getState().updateCharacter('other', { name: '其他改过' });
+      await settle();
+      expect(namesOf(`_p/${P1}/characters`)).toEqual(['原来的', '其他改过', '混进来的']);
+      app.characters.getState().updateCharacter('dup', { gender: '女' });
+      await settle();
+      expect(get(`_p/${P1}/characters`).characters.filter((c: Item) => c.id === 'dup').map((c: { notes: string }) => c.notes))
+        .toEqual(['原备注', '副本备注']);
+    });
+
     it('编辑原项目，不影响旧副本', async () => {
       const app = await startApp();
       const copied = snapshot(`_p/${P2}`);
@@ -430,7 +447,7 @@ describe.each([['开启', true], ['关闭', false]])('项目之间的数据互�
     await app.open(P2);
     await renameAll(app, P2, '改过');
     expect(namesOf(`_p/${P2}/${store}`)).toEqual(['改过']);
-    expect(namesOf(`_shared/${store}`)).toEqual([`${store[0]}-shared`]);
+    expect(namesOf(`_shared/${store}`)).toEqual([`${store[0]} shared`]);
   });
 
   it('当前项目还没有自己的文件时，新增内容不影响共享库和其他项目', async () => {
@@ -442,7 +459,7 @@ describe.each([['开启', true], ['关闭', false]])('项目之间的数据互�
     await app.addItems(P3);
     for (const store of SPLIT) {
       expect(namesOf(`_p/${P3}/${store}`)).toEqual(['new']);
-      expect(namesOf(`_shared/${store}`)).toEqual([`${store[0]}-shared`]);
+      expect(namesOf(`_shared/${store}`)).toEqual([`${store[0]} shared`]);
     }
     expect([`_p/${P1}`, `_p/${P2}`].map(snapshot)).toEqual(before);
   });
@@ -460,6 +477,31 @@ describe.each([['开启', true], ['关闭', false]])('项目之间的数据互�
     app = await startApp();
     expect({ directoryExists, projects: app.projects.getState().projects.map((p) => p.name) })
       .toEqual({ directoryExists: false, projects: [P1] });
+  });
+
+  it('从旧版升级后删除的项目，不会被迁移前的旧文件带回来', async () => {
+    const boot = async () => { // 与 App.tsx 的启动顺序相同
+      const app = await startApp();
+      const { migrateToProjectStorage, recoverFromLegacy } = await import('@/lib/storage-migration');
+      await migrateToProjectStorage();
+      await recoverFromLegacy();
+      await settle();
+      return app;
+    };
+    const legacy = { rawScript: '迁移前的旧剧本，超过十个字' };
+    write('_p/_migrated', '{}');
+    put('moyin-script-store', { activeProjectId: P1, projects: { [P1]: legacy, [P2]: legacy, [P3]: legacy } });
+    putProjects([P1, P2, P3]);
+    put(`_p/${P3}/script`, { activeProjectId: P3, projectData: { rawScript: '' } });
+
+    let app = await boot();
+    app.projects.getState().deleteProject(P2);
+    await settle();
+    await boot();
+    app = await boot();
+    expect(app.projects.getState().projects.map((p) => p.name)).toEqual([P1, P3]);
+    // 列表里的项目仍能从旧文件恢复
+    expect(onDisk(P3).script).toBe(legacy.rawScript);
   });
 
   it('磁盘上有、列表里没有的项目仍会找回，并能正常打开', async () => {
@@ -499,10 +541,10 @@ it('关闭再开启跨项目共享，内容不丢', async () => {
     await settle();
   };
   await toggle(false);
-  for (const store of SPLIT) expect(namesOf(`_p/${P1}/${store}`).sort()).toEqual([`${store[0]}-${P1}`, `${store[0]}-shared`]);
+  for (const store of SPLIT) expect(namesOf(`_p/${P1}/${store}`).sort()).toEqual([`${store[0]} ${P1}`, `${store[0]} shared`]);
   app = await startApp();
   await toggle(true);
   await renameAll(app, 'shared', '改过');
-  for (const store of SPLIT) expect(namesOf(`_p/${P1}/${store}`).sort()).toEqual([`${store[0]}-${P1}`, '改过']);
-  for (const store of SPLIT) expect(namesOf(`_p/${P2}/${store}`)).toEqual([`${store[0]}-${P2}`]);
+  for (const store of SPLIT) expect(namesOf(`_p/${P1}/${store}`).sort()).toEqual([`${store[0]} ${P1}`, '改过']);
+  for (const store of SPLIT) expect(namesOf(`_p/${P2}/${store}`)).toEqual([`${store[0]} ${P2}`]);
 });
