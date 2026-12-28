@@ -29,6 +29,21 @@ describe('buildApp — end-to-end', () => {
     await app.close();
   });
 
+  it('rejects unauthenticated PATCH and leaves the data alone', async () => {
+    const app = await buildApp(cfg);
+    const file = path.join(cfg.dataDir, 'list.json');
+    fs.writeFileSync(file, '{"state":{},"version":0}');
+    const payload = { fields: { a: { op: 'set', value: 1 } } };
+    const anonymous = await app.inject({ method: 'PATCH', url: '/api/storage/list', payload });
+    expect(anonymous.statusCode).toBe(401);
+    expect(fs.readFileSync(file, 'utf-8')).toBe('{"state":{},"version":0}');
+
+    const authorization = 'Basic ' + Buffer.from(':pw').toString('base64');
+    const ok = await app.inject({ method: 'PATCH', url: '/api/storage/list', payload, headers: { authorization } });
+    expect(ok.statusCode).toBe(204);
+    await app.close();
+  });
+
   it('accepts authenticated storage round-trip', async () => {
     const app = await buildApp(cfg);
     const auth = 'Basic ' + Buffer.from(':pw').toString('base64');

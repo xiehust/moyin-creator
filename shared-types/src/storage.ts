@@ -22,3 +22,36 @@ export const storageListResponseSchema = z.object({
 export const storageListDirsResponseSchema = z.object({
   dirs: z.array(z.string()),
 });
+
+const FORBIDDEN_FIELDS = new Set(['__proto__', 'constructor', 'prototype']);
+
+const fieldNameSchema = z.string()
+  .min(1)
+  .max(200)
+  .refine((k: string) => !FORBIDDEN_FIELDS.has(k), 'field name is not allowed');
+
+/**
+ * Per-entry update of a stored `{ state, version }` document, so that clients
+ * holding a stale copy only touch what the user actually changed:
+ * - items: array of records identified by `id`
+ * - keys:  plain object, updated key by key
+ * - set:   replace the whole field
+ */
+export const storagePatchSchema = z.object({
+  version: z.number().optional(),
+  fields: z.record(fieldNameSchema, z.discriminatedUnion('op', [
+    z.object({
+      op: z.literal('items'),
+      upsert: z.array(z.object({ id: z.string() }).passthrough()),
+      remove: z.array(z.string()),
+    }),
+    z.object({
+      op: z.literal('keys'),
+      set: z.record(fieldNameSchema, z.unknown()),
+      remove: z.array(fieldNameSchema),
+    }),
+    z.object({ op: z.literal('set'), value: z.unknown() }),
+  ])),
+});
+
+export type StoragePatch = z.infer<typeof storagePatchSchema>;

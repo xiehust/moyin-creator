@@ -12,7 +12,9 @@ import { parseApiKeys } from "@/lib/api-key-manager";
 import { Loader2 } from "lucide-react";
 import { migrateToProjectStorage, recoverFromLegacy } from "@/lib/storage-migration";
 import type { AvailableUpdateInfo } from "@/types/update";
-import { AuthGate } from "@/components/AuthGate";
+import { StorageGuard } from "@/components/StorageGuard";
+import { detectMode } from "@/lib/runtime-mode";
+import { whenProjectsLoaded } from "@/stores/project-store";
 
 let hasTriggeredStartupUpdateCheck = false;
 
@@ -30,6 +32,8 @@ function App() {
         await useAppSettingsStore.persist.rehydrate();
         await migrateToProjectStorage();
         await recoverFromLegacy();
+        // Web 版要等项目列表读到才显示界面；读取失败时由 StorageGuard 提示重试
+        if (detectMode() === "web") await whenProjectsLoaded();
       } catch (err) {
         console.error('[App] Migration/recovery error:', err);
       } finally {
@@ -121,33 +125,31 @@ function App() {
   // 迁移中显示加载界面
   if (isMigrating) {
     return (
-      <AuthGate>
-        <div className="h-screen w-screen flex items-center justify-center bg-background">
-          <div className="flex flex-col items-center gap-4">
-            <Loader2 className="h-8 w-8 animate-spin text-primary" />
-            <p className="text-muted-foreground">正在初始化...</p>
-          </div>
+      <div className="h-screen w-screen flex items-center justify-center bg-background">
+        <div className="flex flex-col items-center gap-4">
+          <Loader2 className="h-8 w-8 animate-spin text-primary" />
+          <p className="text-muted-foreground">正在初始化...</p>
         </div>
-      </AuthGate>
+        <StorageGuard />
+      </div>
     );
   }
 
   return (
-    <AuthGate>
-      <div className="h-screen w-screen overflow-hidden">
-        <Layout />
-        <UpdateDialog
-          open={updateDialogOpen}
-          onOpenChange={setUpdateDialogOpen}
-          updateInfo={startupUpdate}
-          onIgnoreVersion={(version) => {
-            setUpdateSettings({ ignoredVersion: version });
-            setStartupUpdate(null);
-          }}
-        />
-        <Toaster richColors position="top-center" />
-      </div>
-    </AuthGate>
+    <div className="h-screen w-screen overflow-hidden">
+      <Layout />
+      <UpdateDialog
+        open={updateDialogOpen}
+        onOpenChange={setUpdateDialogOpen}
+        updateInfo={startupUpdate}
+        onIgnoreVersion={(version) => {
+          setUpdateSettings({ ignoredVersion: version });
+          setStartupUpdate(null);
+        }}
+      />
+      <Toaster richColors position="top-center" />
+      <StorageGuard />
+    </div>
   );
 }
 

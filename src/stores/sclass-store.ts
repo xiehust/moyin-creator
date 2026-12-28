@@ -17,6 +17,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { createProjectScopedStorage } from '@/lib/project-storage';
+import { registerProjectStore } from '@/lib/web-storage';
 
 // ==================== Types ====================
 
@@ -856,6 +857,8 @@ export const useSClassStore = create<SClassStore>()(
     }
   )
 );
+
+registerProjectStore(useSClassStore);
 
 // ==================== Selectors ====================
 

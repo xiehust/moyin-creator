@@ -5,6 +5,8 @@ import type { FastifyPluginAsync } from 'fastify';
 import * as fs from 'node:fs/promises';
 import { assertSafeKey, resolveUnder } from '../lib/paths.js';
 import { atomicWriteFile } from '../lib/atomic-write.js';
+import { applyStoragePatch, StoragePatchConflict } from '../lib/storage-patch.js';
+import { storagePatchSchema } from '@moyin/shared-types';
 
 interface Options {
   dataDir: string;
@@ -14,12 +16,39 @@ function keyToFile(dataDir: string, key: string): string {
   return resolveUnder(dataDir, `${key}.json`);
 }
 
+/**
+ * Returns null only when the file really does not exist. Any other error must
+ * surface as 5xx: clients treat 404 as "no data yet" and may then create it.
+ */
+async function readIfExists(p: string): Promise<string | null> {
+  try {
+    return await fs.readFile(p, 'utf-8');
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+    throw err;
+  }
+}
+
 async function fileExists(p: string): Promise<boolean> {
   try { await fs.access(p); return true; } catch { return false; }
 }
 
 export const storageRoutes: FastifyPluginAsync<Options> = async (app, opts) => {
   const { dataDir } = opts;
+
+  // Serialize writes per file so a PATCH (read-modify-write) never drops a concurrent write
+  const writeQueue = new Map<string, Promise<void>>();
+  const runExclusive = async (file: string, task: () => Promise<void>): Promise<void> => {
+    const run = (writeQueue.get(file) ?? Promise.resolve()).then(task);
+    const settled = run.catch(() => {});
+    writeQueue.set(file, settled);
+    try {
+      await run;
+    } finally {
+      if (writeQueue.get(file) === settled) writeQueue.delete(file);
+    }
+  };
 
   // Parse PUT body as raw string for any content-type (including none)
   app.addContentTypeParser('*', { parseAs: 'string' }, (_req, body, done) =>
@@ -34,11 +63,11 @@ export const storageRoutes: FastifyPluginAsync<Options> = async (app, opts) => {
       return;
     }
     const p = keyToFile(dataDir, req.params.key);
-    if (!(await fileExists(p))) {
+    const data = await readIfExists(p);
+    if (data === null) {
       reply.code(404).send();
       return;
     }
-    const data = await fs.readFile(p, 'utf-8');
     reply.type('application/json').send(data);
   });
 
@@ -55,7 +84,28 @@ export const storageRoutes: FastifyPluginAsync<Options> = async (app, opts) => {
       catch (e) { reply.code(400).send({ error: String(e) }); return; }
       const body = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
       const p = keyToFile(dataDir, req.params.key);
-      await atomicWriteFile(p, body);
+      await runExclusive(p, () => atomicWriteFile(p, body));
+      reply.code(204).send();
+    },
+  );
+
+  app.patch<{ Params: { key: string }; Body: unknown }>(
+    '/api/storage/:key',
+    async (req, reply) => {
+      try { assertSafeKey(req.params.key); }
+      catch (e) { reply.code(400).send({ error: String(e) }); return; }
+      const parsed = storagePatchSchema.safeParse(req.body);
+      if (!parsed.success) { reply.code(400).send({ error: parsed.error.message }); return; }
+      const p = keyToFile(dataDir, req.params.key);
+      try {
+        await runExclusive(p, async () => {
+          await atomicWriteFile(p, applyStoragePatch(await readIfExists(p), parsed.data));
+        });
+      } catch (e) {
+        if (!(e instanceof StoragePatchConflict)) throw e;
+        reply.code(409).send({ error: e.message });
+        return;
+      }
       reply.code(204).send();
     },
   );
@@ -64,7 +114,7 @@ export const storageRoutes: FastifyPluginAsync<Options> = async (app, opts) => {
     try { assertSafeKey(req.params.key); }
     catch (e) { reply.code(400).send({ error: String(e) }); return; }
     const p = keyToFile(dataDir, req.params.key);
-    await fs.unlink(p).catch(() => {});
+    await runExclusive(p, () => fs.unlink(p).catch(() => {}));
     reply.code(204).send();
   });
 

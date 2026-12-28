@@ -9,6 +9,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { createProjectScopedStorage } from '@/lib/project-storage';
+import { registerProjectStore } from '@/lib/web-storage';
 import { DEFAULT_CINEMATOGRAPHY_PROFILE_ID } from '@/lib/constants/cinematography-profiles';
 import type { 
   AIScreenplay, 
@@ -2189,6 +2190,8 @@ export const useDirectorStore = create<DirectorStore>()(
     }
   )
 );
+
+registerProjectStore(useDirectorStore);
 
 // ==================== Selectors ====================
 

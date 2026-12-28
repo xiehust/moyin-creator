@@ -20,6 +20,10 @@ import { useCharacterLibraryStore } from '@/stores/character-library-store';
 import { useSceneStore } from '@/stores/scene-store';
 import { useSimpleTimelineStore } from '@/stores/simple-timeline-store';
 import { useSClassStore } from '@/stores/sclass-store';
+import { useAppSettingsStore } from '@/stores/app-settings-store';
+import { detectMode } from './runtime-mode';
+import { useStorageStatus } from './storage-status';
+import { flushPendingWrites, isProjectLoaded } from './web-storage';
 
 /**
  * Switch to a different project. Saves current project data and loads new project data.
@@ -39,8 +43,9 @@ import { useSClassStore } from '@/stores/sclass-store';
 export async function switchProject(newProjectId: string): Promise<void> {
   const currentId = useProjectStore.getState().activeProjectId;
   
-  // No-op if same project
-  if (currentId === newProjectId) return;
+  // No-op if same project. On the web the active project may not be loaded yet
+  // (a read failed, or deleting the previous one made it active).
+  if (currentId === newProjectId && (detectMode() !== 'web' || isProjectLoaded(newProjectId))) return;
 
   console.log(`[ProjectSwitcher] Switching from ${currentId?.substring(0, 8) ?? 'none'} to ${newProjectId.substring(0, 8)}`);
 
@@ -55,6 +60,11 @@ export async function switchProject(newProjectId: string): Promise<void> {
   //    writes which would overwrite per-project files with empty data.
   useProjectStore.getState().setActiveProject(newProjectId);
 
+  await loadProjectStores(newProjectId);
+}
+
+/** Steps 3-5 of switchProject: load the active project's data into all stores. */
+async function loadProjectStores(newProjectId: string): Promise<void> {
   // 3. Rehydrate all project-scoped stores FIRST
   //    The storage adapters call getActiveProjectId() → reads from project-store → newProjectId
   //    So they'll read from _p/{newProjectId}/ directory
@@ -100,6 +110,13 @@ export async function switchProject(newProjectId: string): Promise<void> {
     console.warn('[ProjectSwitcher] Failed to rehydrate sclass store:', e);
   }
 
+  // rehydrate() never rejects, so ask the web adapter whether everything was read.
+  // Continuing after a failed read (or for a superseded switch) would fill the
+  // stores with empty defaults. StorageGuard tells the user and offers a retry.
+  if (detectMode() === 'web' && (
+    useProjectStore.getState().activeProjectId !== newProjectId || !isProjectLoaded(newProjectId)
+  )) return;
+
   // 4. NOW sync internal activeProjectId in stores that track it.
   //    By this point, per-project data is already loaded into memory via rehydrate(),
   //    so the persist write triggered here will save the correct data (not empty defaults).
@@ -113,4 +130,21 @@ export async function switchProject(newProjectId: string): Promise<void> {
   useSClassStore.getState().ensureProject(newProjectId);
 
   console.log(`[ProjectSwitcher] Switch complete → ${newProjectId.substring(0, 8)}`);
+}
+
+/** Web only: resend unsaved changes and reload everything that failed to load. */
+export async function retryStorage(): Promise<void> {
+  const failed = Object.keys(useStorageStatus.getState().loadFailures);
+  useStorageStatus.setState({ authExpired: false });
+  await flushPendingWrites();
+
+  for (const store of [useAppSettingsStore, useProjectStore]) {
+    if (failed.includes(store.persist.getOptions().name!)) await store.persist.rehydrate();
+  }
+  if (!useProjectStore.persist.hasHydrated()) return;
+
+  const { activeProjectId } = useProjectStore.getState();
+  if (activeProjectId && Object.keys(useStorageStatus.getState().loadFailures).length > 0) {
+    await loadProjectStores(activeProjectId);
+  }
 }

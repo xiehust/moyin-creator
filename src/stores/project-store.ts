@@ -3,7 +3,7 @@
 // Commercial licensing available. See COMMERCIAL_LICENSE.md.
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
-import { fileStorage } from "@/lib/indexed-db-storage";
+import { projectListStorage } from "@/lib/indexed-db-storage";
 import { generateUUID } from "@/lib/utils";
 
 export const DEFAULT_FPS = 30;
@@ -117,7 +117,7 @@ export const useProjectStore = create<ProjectStore>()(
     }),
     {
       name: "moyin-project-store",
-      storage: createJSONStorage(() => fileStorage),
+      storage: createJSONStorage(() => projectListStorage),
       partialize: (state) => ({
         projects: state.projects,
         activeProjectId: state.activeProjectId,
@@ -149,6 +149,17 @@ export const useProjectStore = create<ProjectStore>()(
     }
   )
 );
+
+/** 等项目列表读取成功。读取失败时一直等待，直到重试成功。 */
+export async function whenProjectsLoaded(): Promise<void> {
+  if (useProjectStore.persist.hasHydrated()) return;
+  await new Promise<void>((resolve) => {
+    const unsub = useProjectStore.persist.onFinishHydration(() => {
+      unsub();
+      resolve();
+    });
+  });
+}
 
 /**
  * 扫描磁盘上 _p/ 目录下的实际项目文件夹，

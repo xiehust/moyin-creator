@@ -4,6 +4,7 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import { createSplitStorage } from "@/lib/project-storage";
+import { registerProjectStore } from "@/lib/web-storage";
 import { storageService } from "@/lib/storage/storage-service";
 import { generateUUID } from "@/lib/utils";
 import { MediaType, MediaFile, MediaFolder, MediaFolderCategory } from "@/types/media";
@@ -690,6 +691,8 @@ export const useMediaStore = create<MediaStore>()(
     }
   )
 );
+
+registerProjectStore(useMediaStore);
 
 /**
  * Migrate data: URLs in media files to local files on startup.
