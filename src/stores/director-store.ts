@@ -556,7 +556,7 @@ const defaultConfig: GenerationConfig = {
 
 // ==================== Default Project Data ====================
 
-const defaultProjectData = (): DirectorProjectData => ({
+export const defaultProjectData = (): DirectorProjectData => ({
   storyboardImage: null,
   storyboardImageMediaId: null,
   storyboardStatus: 'editing',

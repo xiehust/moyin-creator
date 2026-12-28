@@ -7,13 +7,13 @@ import path from 'node:path'
 /** 先写临时文件再替换，写到一半退出时原文件仍然完整。 */
 export function writeFileAtomic(filePath: string, content: string): void {
   const tmpPath = `${filePath}.tmp`
+  fs.writeFileSync(tmpPath, content, 'utf-8') // 例如磁盘已满时在这里失败，原文件不受影响
   try {
-    fs.writeFileSync(tmpPath, content, 'utf-8')
     fs.renameSync(tmpPath, filePath)
   } catch {
     // Windows 上目标文件被占用时可能无法替换，退回直接写入
-    fs.rmSync(tmpPath, { force: true })
     fs.writeFileSync(filePath, content, 'utf-8')
+    fs.rmSync(tmpPath, { force: true })
   }
 }
 

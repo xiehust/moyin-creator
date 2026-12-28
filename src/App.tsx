@@ -13,7 +13,6 @@ import { Loader2 } from "lucide-react";
 import { migrateToProjectStorage, recoverFromLegacy } from "@/lib/storage-migration";
 import type { AvailableUpdateInfo } from "@/types/update";
 import { StorageGuard } from "@/components/StorageGuard";
-import { detectMode } from "@/lib/runtime-mode";
 import { whenProjectsLoaded } from "@/stores/project-store";
 
 let hasTriggeredStartupUpdateCheck = false;
@@ -30,10 +29,10 @@ function App() {
     (async () => {
       try {
         await useAppSettingsStore.persist.rehydrate();
+        // 等项目列表读到再迁移和显示界面；读取失败时由 StorageGuard 提示重试
+        await whenProjectsLoaded();
         await migrateToProjectStorage();
         await recoverFromLegacy();
-        // Web 版要等项目列表读到才显示界面；读取失败时由 StorageGuard 提示重试
-        if (detectMode() === "web") await whenProjectsLoaded();
       } catch (err) {
         console.error('[App] Migration/recovery error:', err);
       } finally {

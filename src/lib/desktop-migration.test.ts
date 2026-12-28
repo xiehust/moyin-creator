@@ -142,7 +142,7 @@ beforeEach(() => {
   // 与 electron/main.ts 的 file-storage-* 行为一致：出错时读取返回 null，写入返回 false
   (window as unknown as { fileStorage: unknown }).fileStorage = {
     getItem: async (key: string) => (unreadable.has(key) ? null : read(key)),
-    setItem: async (key: string, value: string) => { if (unwritable.has(key)) return false; write(key, value); return true; },
+    setItem: async (key: string, value: string) => { if (unwritable.has(key)) return false; write(key, value); unreadable.delete(key); return true; },
     removeItem: async (key: string) => { fs.rmSync(fileOf(key), { force: true }); return true; },
     exists: async (key: string) => fs.existsSync(fileOf(key)),
     listKeys: async () => [],
@@ -328,6 +328,30 @@ describe('已升级的用户', () => {
     put(LIST, { projects: [project(P1, '甲')], activeProjectId: P1 });
     await boot();
     expect(listedNames()).toEqual(['甲', expect.stringContaining('恢复的项目')]);
+  });
+});
+
+describe('主进程的文件写入', () => {
+  it('替换文件后不留临时文件；临时文件写不进去时原文件不变', async () => {
+    const { writeFileAtomic } = await import('../../electron/safe-file');
+    const file = path.join(dataDir, 'a.json');
+    writeFileAtomic(file, '一');
+    writeFileAtomic(file, '二');
+    expect(fs.readFileSync(file, 'utf-8')).toBe('二');
+    fs.mkdirSync(`${file}.tmp`); // 临时文件写不进去
+    expect(() => writeFileAtomic(file, '三')).toThrow();
+    expect(fs.readFileSync(file, 'utf-8')).toBe('二');
+  });
+
+  it('另存时逐字节保留内容；文件不存在时返回 null', async () => {
+    const { backupFile } = await import('../../electron/safe-file');
+    const bytes = Buffer.from([0x7b, 0xff, 0x00, 0xe4, 0xb8]);
+    fs.writeFileSync(path.join(dataDir, 'b.json'), bytes);
+    const name = backupFile(path.join(dataDir, 'b.json'))!;
+    expect(name).toMatch(/^b\.corrupt-\d{8}-\d{6}\.json$/);
+    expect(fs.readFileSync(path.join(dataDir, name))).toEqual(bytes);
+    expect(fs.readFileSync(path.join(dataDir, 'b.json'))).toEqual(bytes);
+    expect(backupFile(path.join(dataDir, 'missing.json'))).toBeNull();
   });
 });
 

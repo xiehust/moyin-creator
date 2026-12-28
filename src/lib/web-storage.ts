@@ -212,6 +212,29 @@ export interface ProjectContext {
   projectExists?: (projectId: string) => boolean;
 }
 
+/**
+ * 迁移前的整份旧文件里有所有项目的数据，只取这个项目的部分，转成现在的格式。
+ * 整份放进内存的话，其他项目的旧数据可能随后被写回它们的新文件。
+ * 旧文件里没有这个项目，或旧文件本身已损坏时，返回 null。
+ */
+export function pickLegacyProject(raw: string | null, projectId: string): string | null {
+  if (!raw) return null;
+  try {
+    const state = parseState(raw);
+    if (!isObject(state.projects)) {
+      // 时间线不区分项目；其他情况是单个项目的数据
+      return !('activeProjectId' in state) || state.activeProjectId === projectId ? raw : null;
+    }
+    const { projects, ...rest } = state;
+    const projectData = (projects as JsonObject)[projectId];
+    if (!projectData) return null;
+    return JSON.stringify({ state: { ...rest, activeProjectId: projectId, projectData }, version: 0 });
+  } catch (error) {
+    console.warn('[Storage] 旧文件已损坏，忽略它:', error);
+    return null;
+  }
+}
+
 /** 整个 store 属于当前项目：_p/{projectId}/{storeName} */
 export function createWebProjectStorage(storeName: string, context: ProjectContext): StateStorage {
   return {
@@ -224,7 +247,7 @@ export function createWebProjectStorage(storeName: string, context: ProjectConte
 
         const projectKey = key = `_p/${pid}/${storeName}`;
         const raw = await readSettled((k) => k === projectKey, async () => http.getItem(projectKey));
-        const value = raw || await http.getItem(name); // 迁移前的整份旧文件
+        const value = raw || pickLegacyProject(await http.getItem(name), pid);
         return {
           value,
           commit: () => {
@@ -331,7 +354,12 @@ export function createWebSplitStorage(
 
       // 迁移前的整份旧文件：只补上还没有独立文件的部分
       const legacyRaw = [...files.values()].includes(null) ? await backend.getItem(name) : null;
-      const legacy = legacyRaw ? merge(null, parseState(legacyRaw)) : null;
+      let legacy: unknown = null;
+      try {
+        legacy = legacyRaw ? merge(null, parseState(legacyRaw)) : null;
+      } catch (error) {
+        console.warn(`[Storage] 旧文件已损坏，忽略它 ${name}:`, error);
+      }
 
       // 旧版复制出来的项目与原项目的条目 id 相同，而 store 按 id 修改条目，同时放进内存会一起被改。
       // 每个 id 只保留一处：当前项目优先，其次是较早的项目（新项目排在列表前面）。没放进内存的条目不会被写。

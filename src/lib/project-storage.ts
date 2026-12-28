@@ -15,7 +15,7 @@ import { useAppSettingsStore } from '@/stores/app-settings-store';
 import { detectMode } from './runtime-mode';
 import { applyChanges } from './storage-diff';
 import {
-  createWebProjectStorage, createWebSplitStorage, load, loadedProject, refuseWrite, type SplitBackend,
+  createWebProjectStorage, createWebSplitStorage, load, loadedProject, pickLegacyProject, refuseWrite, type SplitBackend,
 } from './web-storage';
 
 // ==================== Helpers ====================
@@ -59,25 +59,13 @@ function getAllProjectIds(): string[] {
 /** store 名 → 已成功读取过的项目。只有这些项目的数据可以写。 */
 const loadedPids = new Map<string, Set<string>>();
 
-/**
- * 读取文件。主进程读取出错时也返回 null，所以文件存在却读不到时要抛错，
- * 不能当作“没有数据”。
- */
-async function readStored(key: string): Promise<string | null> {
-  const data = await fileStorage.getItem(key);
-  if (data !== null || !window.fileStorage) return data;
-  const raw = await window.fileStorage.getItem(key);
-  if (raw === null && await window.fileStorage.exists(key)) throw new Error(`文件读取失败：${key}`);
-  return raw || null;
-}
-
 const isListedProject = (pid: string): boolean => getAllProjectIds().includes(pid);
 
 /** 角色/场景/素材的本地读写：只把改动的条目合并进文件，文件里的其他内容保持原样。 */
 const localBackend: SplitBackend = {
-  getItem: readStored,
+  getItem: async (key) => fileStorage.getItem(key),
   patchItem: async (key, { version, fields }) => {
-    const raw = await readStored(key);
+    const raw = await fileStorage.getItem(key);
     const saved = raw ? JSON.parse(raw) : { version };
     const wrapped = !raw || 'state' in saved;
     const state = applyChanges(wrapped ? saved.state ?? null : saved, fields);
@@ -112,9 +100,9 @@ function trackLoad(read: (name: string) => Promise<string | null>): StateStorage
   };
 }
 
-/** `pid` 为 null 表示读取时没有打开的项目。 */
-function canWrite(name: string, pid: string | null | undefined): pid is string | null {
-  if (pid === null) return true;
+/** `pid` 为 null 表示读取时没有打开的项目，没有可保存的内容。 */
+function canWrite(name: string, pid: string | null | undefined): pid is string {
+  if (pid === null) return false;
   if (pid && !isListedProject(pid)) return false; // 项目已删除，不再生成它的文件
   if (pid && loadedPids.get(name)?.has(pid)) return true;
   if (!pid || pid === getActiveProjectId()) refuseWrite(name);
@@ -142,15 +130,12 @@ export function createProjectScopedStorage(storeName: string): StateStorage {
 
       const pid = getActiveProjectId();
       
-      if (!pid) {
-        console.warn(`[ProjectStorage] No activeProjectId, falling back to legacy key: ${name}`);
-        return readStored(name);
-      }
+      if (!pid) return null;
 
       const projectKey = `_p/${pid}/${storeName}`;
       
       // Try project-scoped path first
-      const projectData = await readStored(projectKey);
+      const projectData = await fileStorage.getItem(projectKey);
       if (projectData) {
         console.log(`[ProjectStorage] Loaded ${storeName} for project ${pid.substring(0, 8)}`);
         return projectData;
@@ -158,7 +143,7 @@ export function createProjectScopedStorage(storeName: string): StateStorage {
 
       // Fall back to legacy monolithic file (pre-migration)
       console.log(`[ProjectStorage] Project file not found for ${storeName}, trying legacy key: ${name}`);
-      return readStored(name);
+      return pickLegacyProject(await fileStorage.getItem(name), pid);
     }),
 
     setItem: async (name: string, value: string): Promise<void> => {
@@ -182,12 +167,6 @@ export function createProjectScopedStorage(storeName: string): StateStorage {
 
       const pid = dataProjectId || loadedProject.get(name);
       if (!canWrite(name, pid)) return;
-      
-      if (!pid) {
-        // No project active, save to legacy location
-        await fileStorage.setItem(name, value);
-        return;
-      }
 
       // Log a warning if there's a mismatch (indicates a race condition was avoided)
       const routerPid = getActiveProjectId();

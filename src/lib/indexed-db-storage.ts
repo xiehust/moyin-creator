@@ -9,7 +9,8 @@
 
 import type { StateStorage } from 'zustand/middleware';
 import { detectMode } from './runtime-mode';
-import { createWebListStorage, createWebStorage } from './web-storage';
+import { createWebListStorage, createWebStorage, load, refuseWrite } from './web-storage';
+import { isObject } from './storage-diff';
 
 // Type declarations for the fileStorage API exposed by preload
 declare global {
@@ -18,6 +19,7 @@ declare global {
       getItem: (key: string) => Promise<string | null>;
       setItem: (key: string, value: string) => Promise<boolean>;
       removeItem: (key: string) => Promise<boolean>;
+      backup: (key: string) => Promise<string | null>;
       exists: (key: string) => Promise<boolean>;
       listKeys: (prefix: string) => Promise<string[]>;
       listDirs: (prefix: string) => Promise<string[]>;
@@ -65,62 +67,62 @@ const electronStorage: StateStorage = {
   getItem: async (name: string): Promise<string | null> => {
     console.log(`[Storage] getItem: ${name}, isElectron: ${isElectron()}`);
     if (isElectron()) {
-      try {
-        // Get data from all sources
-        const fileData = await window.fileStorage!.getItem(name);
-        const localData = localStorage.getItem(name);
-        let idbData: string | null = null;
-        try {
-          idbData = await getFromIndexedDB(name);
-        } catch (e) {
-          // IndexedDB not available
-        }
-        
-        console.log(`[Storage] Data sizes for ${name}: file=${fileData?.length || 0}, local=${localData?.length || 0}, idb=${idbData?.length || 0}`);
-        
-        // Determine which data source has the richest data
-        const fileHasData = hasRichData(fileData);
-        const localHasData = hasRichData(localData);
-        const idbHasData = hasRichData(idbData);
-        
-        console.log(`[Storage] Rich data check for ${name}: file=${fileHasData}, local=${localHasData}, idb=${idbHasData}`);
-        
-        // Priority: localStorage > IndexedDB > file (for migration)
-        // If localStorage or IndexedDB has richer data, migrate it
-        if (localHasData && !fileHasData) {
-          console.log(`[Storage] Migrating ${name} from localStorage to file storage (richer data)...`);
-          await window.fileStorage!.setItem(name, localData!);
-          localStorage.removeItem(name);
-          console.log(`[Storage] Migration complete for ${name}`);
-          return localData;
-        }
-        
-        if (idbHasData && !fileHasData && !localHasData) {
-          console.log(`[Storage] Migrating ${name} from IndexedDB to file storage (richer data)...`);
-          await window.fileStorage!.setItem(name, idbData!);
-          await removeFromIndexedDB(name);
-          console.log(`[Storage] Migration complete for ${name}`);
-          return idbData;
-        }
-        
-        // Clean up old data if file storage has the data
-        if (fileHasData) {
-          if (localData) {
-            console.log(`[Storage] Cleaning up localStorage for ${name}`);
-            localStorage.removeItem(name);
-          }
-          if (idbData) {
-            console.log(`[Storage] Cleaning up IndexedDB for ${name}`);
-            await removeFromIndexedDB(name);
-          }
-          return fileData;
-        }
-        
-        // Return whatever we have
-        return fileData || localData || idbData || null;
-      } catch (error) {
-        console.error('File storage getItem error:', error);
+      // Get data from all sources
+      const fileData = await window.fileStorage!.getItem(name);
+      // 主进程读取出错时也返回 null，不能当作“文件不存在”
+      if (fileData === null && await window.fileStorage!.exists(name)) {
+        throw new Error(`文件读取失败：${name}`);
       }
+      const localData = localStorage.getItem(name);
+      let idbData: string | null = null;
+      try {
+        idbData = await getFromIndexedDB(name);
+      } catch (e) {
+        // IndexedDB not available
+      }
+      
+      console.log(`[Storage] Data sizes for ${name}: file=${fileData?.length || 0}, local=${localData?.length || 0}, idb=${idbData?.length || 0}`);
+      
+      // Determine which data source has the richest data
+      const fileHasData = hasRichData(fileData);
+      const localHasData = hasRichData(localData);
+      const idbHasData = hasRichData(idbData);
+      
+      console.log(`[Storage] Rich data check for ${name}: file=${fileHasData}, local=${localHasData}, idb=${idbHasData}`);
+      
+      // Priority: localStorage > IndexedDB > file (for migration)
+      // Only migrate when the file does not exist (or is empty): never replace saved data
+      if (localHasData && !fileData) {
+        console.log(`[Storage] Migrating ${name} from localStorage to file storage (richer data)...`);
+        await window.fileStorage!.setItem(name, localData!);
+        localStorage.removeItem(name);
+        console.log(`[Storage] Migration complete for ${name}`);
+        return localData;
+      }
+      
+      if (idbHasData && !fileData && !localHasData) {
+        console.log(`[Storage] Migrating ${name} from IndexedDB to file storage (richer data)...`);
+        await window.fileStorage!.setItem(name, idbData!);
+        await removeFromIndexedDB(name);
+        console.log(`[Storage] Migration complete for ${name}`);
+        return idbData;
+      }
+      
+      // Clean up old data if file storage has the data
+      if (fileHasData) {
+        if (localData) {
+          console.log(`[Storage] Cleaning up localStorage for ${name}`);
+          localStorage.removeItem(name);
+        }
+        if (idbData) {
+          console.log(`[Storage] Cleaning up IndexedDB for ${name}`);
+          await removeFromIndexedDB(name);
+        }
+        return fileData;
+      }
+      
+      // Return whatever we have
+      return fileData || localData || idbData || null;
     }
     // Fallback to localStorage (browser mode)
     return localStorage.getItem(name);
@@ -166,23 +168,50 @@ const localOnlyStorage: StateStorage = {
   removeItem: async (name) => localStorage.removeItem(name),
 };
 
-function pickBackend(web: StateStorage): StateStorage {
+function pickBackend(web: StateStorage, electron: StateStorage): StateStorage {
   const mode = detectMode();
-  if (mode === 'electron') return electronStorage;
+  if (mode === 'electron') return electron;
   if (mode === 'web') return web;
   return localOnlyStorage;
 }
 
-const dispatchTo = (web: StateStorage): StateStorage => ({
-  getItem: (name) => pickBackend(web).getItem(name),
-  setItem: (name, value) => pickBackend(web).setItem(name, value),
-  removeItem: (name) => pickBackend(web).removeItem(name),
+const dispatchTo = (web: StateStorage, electron = electronStorage): StateStorage => ({
+  getItem: (name) => pickBackend(web, electron).getItem(name),
+  setItem: (name, value) => pickBackend(web, electron).setItem(name, value),
+  removeItem: (name) => pickBackend(web, electron).removeItem(name),
 });
 
 export const fileStorage = dispatchTo(createWebStorage());
 
-/** 项目列表专用：Web 版按条目更新，其他模式与 fileStorage 相同。 */
-export const projectListStorage = dispatchTo(createWebListStorage());
+/** 文件是否包含可用的项目列表。 */
+export function isProjectList(raw: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isObject(parsed) && isObject(parsed.state) && Array.isArray(parsed.state.projects);
+  } catch {
+    return false;
+  }
+}
+
+/** 桌面版的项目列表：读取失败或内容损坏时禁止写入，由 StorageGuard 提示。 */
+function createElectronListStorage(): StateStorage {
+  let loaded = false;
+  return {
+    ...electronStorage,
+    getItem: (name) => load(name, async () => {
+      const value = await electronStorage.getItem(name);
+      // 空文件会读成 null，但它不是“没有列表”
+      if (value === null ? await window.fileStorage!.exists(name) : !isProjectList(value)) {
+        throw new Error('项目列表文件已损坏');
+      }
+      return { value, commit: () => { loaded = true; } };
+    }, () => { loaded = false; }),
+    setItem: async (name, value) => (loaded ? electronStorage.setItem(name, value) : refuseWrite(name)),
+  };
+}
+
+/** 项目列表专用：Web 版按条目更新；读取失败时都不写入。 */
+export const projectListStorage = dispatchTo(createWebListStorage(), createElectronListStorage());
 
 // Helper to get data from IndexedDB (for migration)
 const getFromIndexedDB = (name: string): Promise<string | null> => {
