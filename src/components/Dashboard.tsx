@@ -12,6 +12,7 @@ import { useState, useCallback } from "react";
 import { useProjectStore } from "@/stores/project-store";
 import { useMediaPanelStore } from "@/stores/media-panel-store";
 import { switchProject } from "@/lib/project-switcher";
+import { rewriteProjectCopy } from "@/lib/project-copy";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -192,35 +193,25 @@ export function Dashboard() {
         console.log('[Duplicate] Fallback to known store names');
       }
 
+      const files = new Map<string, unknown>();
+      const writeCopy = async (store: string, data: string) => {
+        await fs.setItem(`_p/${newProjectId}/${store}`, data);
+        copiedCount++;
+      };
       for (const key of keysToCopy) {
         const rawData = await fs.getItem(key);
         if (!rawData) continue;
-
-        // Rewrite activeProjectId so the new project's merge() keys data correctly.
-        let dataToWrite = rawData;
+        const store = key.replace(`_p/${projectId}/`, '');
         try {
-          const parsed = JSON.parse(rawData);
-          const state = parsed?.state ?? parsed;
-
-          if (state && typeof state === 'object') {
-            if (state.activeProjectId === projectId) {
-              state.activeProjectId = newProjectId;
-            }
-            // Handle legacy format where projects is a dict keyed by projectId
-            if (state.projects && typeof state.projects === 'object' && state.projects[projectId]) {
-              state.projects[newProjectId] = state.projects[projectId];
-              delete state.projects[projectId];
-            }
-          }
-          dataToWrite = JSON.stringify(parsed);
+          files.set(store, JSON.parse(rawData));
         } catch {
           console.warn(`[Duplicate] Could not parse ${key}, copying raw`);
+          await writeCopy(store, rawData);
         }
-
-        const newKey = key.replace(`_p/${projectId}`, `_p/${newProjectId}`);
-        await fs.setItem(newKey, dataToWrite);
-        copiedCount++;
-        console.log(`[Duplicate] Copied: ${key} → ${newKey}`);
+      }
+      // Rewrite project ID and item IDs across all files so the copy is independent.
+      for (const [store, data] of rewriteProjectCopy(files, projectId, newProjectId)) {
+        await writeCopy(store, JSON.stringify(data));
       }
 
       // STEP 4: NOW add the project entry to project-store (after all files are copied).

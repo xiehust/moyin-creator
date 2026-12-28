@@ -2,7 +2,7 @@
 // Licensed under AGPL-3.0-or-later. See LICENSE for details.
 // Commercial licensing available. See COMMERCIAL_LICENSE.md.
 /**
- * 存储故障提示。登录失效和保存失败只在 Web 版出现。
+ * 存储故障提示。登录失效只在 Web 版出现。
  * - 读取失败：遮住界面，避免用户在空数据上继续编辑，提供重试。
  * - 登录失效：原地重新登录，内存里未保存的修改不会丢。
  * - 保存失败：保留修改，提示并提供重试。
@@ -12,6 +12,7 @@ import { toast } from 'sonner';
 import { LoginForm } from '@/components/AuthGate';
 import { Button } from '@/components/ui/button';
 import { retryStorage } from '@/lib/project-switcher';
+import { detectMode } from '@/lib/runtime-mode';
 import { useStorageStatus } from '@/lib/storage-status';
 import { hasUnsavedChanges } from '@/lib/web-storage';
 import { useMediaPanelStore } from '@/stores/media-panel-store';
@@ -47,7 +48,7 @@ export function StorageGuard() {
       toast.dismiss(SAVE_TOAST);
       return;
     }
-    toast.error('有修改没有保存到服务器', {
+    toast.error('有修改没有保存', {
       id: SAVE_TOAST,
       description: '修改还在当前页面里，请不要关闭或刷新。',
       duration: Infinity,
@@ -56,6 +57,7 @@ export function StorageGuard() {
   }, [saveFailed, authExpired]);
 
   useEffect(() => {
+    if (detectMode() !== 'web') return; // Electron 没有离开确认框，拦截会导致窗口关不掉
     const warn = (e: BeforeUnloadEvent) => { if (hasUnsavedChanges()) e.preventDefault(); };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);

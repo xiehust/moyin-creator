@@ -266,12 +266,29 @@ export async function recoverFromLegacy(): Promise<void> {
 
   try {
     // Recover Record-based stores
-    await recoverRecordStore('moyin-script-store', 'script', isScriptDataRich);
-    await recoverRecordStore('moyin-director-store', 'director', isDirectorDataRich);
+    const isDeleted = await findDeletedProjects();
+    await recoverRecordStore('moyin-script-store', 'script', isScriptDataRich, isDeleted);
+    await recoverRecordStore('moyin-director-store', 'director', isDirectorDataRich, isDeleted);
 
     console.log('[Recovery] Recovery check complete.');
   } catch (error) {
     console.error('[Recovery] Recovery failed:', error);
+  }
+}
+
+/**
+ * 判断旧文件里的项目是否已被用户删除：项目列表里没有它，磁盘上也没有它的目录
+ * （迁移时给每个项目都建过目录）。恢复它会重新生成目录，下次启动又出现在列表里。
+ * 项目列表读不出来时无法判断，一律当作没有删除。
+ */
+async function findDeletedProjects(): Promise<(projectId: string) => boolean> {
+  try {
+    const parsed = JSON.parse(await window.fileStorage!.getItem('moyin-project-store') ?? '');
+    const listed = new Set((parsed.state ?? parsed).projects.map((p: { id: string }) => p.id));
+    const onDisk = new Set(await window.fileStorage!.listDirs('_p'));
+    return (projectId) => !listed.has(projectId) && !onDisk.has(projectId);
+  } catch {
+    return () => false;
   }
 }
 
@@ -302,6 +319,7 @@ async function recoverRecordStore(
   legacyKey: string,
   storeName: string,
   isRich: (data: any) => boolean,
+  isDeleted: (projectId: string) => boolean,
 ): Promise<void> {
   // Read legacy monolithic file directly from file system (bypass indexed-db-storage adapter)
   const legacyRaw = await window.fileStorage!.getItem(legacyKey);
@@ -318,7 +336,7 @@ async function recoverRecordStore(
 
     for (const pid of Object.keys(projects)) {
       const legacyData = projects[pid];
-      if (!legacyData || !isRich(legacyData)) continue;
+      if (!legacyData || !isRich(legacyData) || isDeleted(pid)) continue;
 
       // Read current per-project file
       const projectKey = `_p/${pid}/${storeName}`;
