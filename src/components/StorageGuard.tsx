@@ -2,7 +2,7 @@
 // Licensed under AGPL-3.0-or-later. See LICENSE for details.
 // Commercial licensing available. See COMMERCIAL_LICENSE.md.
 /**
- * Web 版存储故障提示。
+ * 存储故障提示。登录失效和保存失败只在 Web 版出现。
  * - 读取失败：遮住界面，避免用户在空数据上继续编辑，提供重试。
  * - 登录失效：原地重新登录，内存里未保存的修改不会丢。
  * - 保存失败：保留修改，提示并提供重试。
@@ -80,7 +80,7 @@ export function StorageGuard() {
         <h1 className="text-lg font-semibold">数据读取失败</h1>
         <p className="text-sm">
           没有读到：{failed.map((name) => LABELS[name] ?? name).join('、')}。
-          为避免空数据覆盖服务器上的内容，已暂停保存这些数据。
+          为避免空数据覆盖原有内容，已暂停保存这些数据。
         </p>
         <p className="break-all text-xs text-muted-foreground">{[...new Set(Object.values(loadFailures))].join('；')}</p>
         <div className="flex justify-end gap-2">

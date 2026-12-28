@@ -2,7 +2,8 @@
 // Licensed under AGPL-3.0-or-later. See LICENSE for details.
 // Commercial licensing available. See COMMERCIAL_LICENSE.md.
 /**
- * Web 版的 Zustand 存储适配器（桌面版不使用）。
+ * Web 版的 Zustand 存储适配器。
+ * 桌面版有自己的适配器（project-storage.ts），只共用这里的读取状态和“没读到就不写”的保护。
  *
  * 多人共用一个 server，而 persist 每次都会写出内存里的整份数据，所以这里保证：
  * - 没有成功读到的数据不能写。404 是“没有数据”，其他错误是“读取失败”。
@@ -102,7 +103,7 @@ const loadSeq = new Map<string, number>();
 const loading = new Set<string>();
 
 /** 执行一次读取；`read` 返回的 commit 只在成功且没有被更新的读取取代时调用。 */
-async function load(
+export async function load(
   name: string,
   read: () => Promise<{ value: string | null; commit: () => void }>,
   onReadFailure: () => void,
@@ -142,10 +143,10 @@ async function readSettled<T>(matches: (key: string) => boolean, read: () => Pro
 }
 
 /** 数据还没有读到，拒绝写入。正在读取时不提示，读取结果会替换内存数据。 */
-function refuseWrite(name: string): void {
-  console.warn(`[WebStorage] ${name} 尚未从服务器读取，已阻止写入`);
+export function refuseWrite(name: string): void {
+  console.warn(`[Storage] ${name} 尚未读取成功，已阻止写入`);
   if (!loading.has(name) && !(name in useStorageStatus.getState().loadFailures)) {
-    reportLoadFailure(name, new Error('数据尚未从服务器读取'));
+    reportLoadFailure(name, new Error('数据尚未读取'));
   }
 }
 
@@ -172,7 +173,7 @@ interface PersistedStore {
 
 const projectStores = new Map<string, PersistedStore>();
 /** store 名 → 内存数据所属的项目；null 表示没有打开的项目。 */
-const loadedProject = new Map<string, string | null>();
+export const loadedProject = new Map<string, string | null>();
 
 /**
  * 登记按项目区分的 store，用于换算读取后的基准内容，以及判断项目是否已完整加载。

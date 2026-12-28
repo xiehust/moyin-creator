@@ -21,7 +21,6 @@ import { useSceneStore } from '@/stores/scene-store';
 import { useSimpleTimelineStore } from '@/stores/simple-timeline-store';
 import { useSClassStore } from '@/stores/sclass-store';
 import { useAppSettingsStore } from '@/stores/app-settings-store';
-import { detectMode } from './runtime-mode';
 import { useStorageStatus } from './storage-status';
 import { flushPendingWrites, isProjectLoaded } from './web-storage';
 
@@ -43,9 +42,9 @@ import { flushPendingWrites, isProjectLoaded } from './web-storage';
 export async function switchProject(newProjectId: string): Promise<void> {
   const currentId = useProjectStore.getState().activeProjectId;
   
-  // No-op if same project. On the web the active project may not be loaded yet
+  // No-op if same project. The active project may not be loaded yet though
   // (a read failed, or deleting the previous one made it active).
-  if (currentId === newProjectId && (detectMode() !== 'web' || isProjectLoaded(newProjectId))) return;
+  if (currentId === newProjectId && isProjectLoaded(newProjectId)) return;
 
   console.log(`[ProjectSwitcher] Switching from ${currentId?.substring(0, 8) ?? 'none'} to ${newProjectId.substring(0, 8)}`);
 
@@ -110,12 +109,10 @@ async function loadProjectStores(newProjectId: string): Promise<void> {
     console.warn('[ProjectSwitcher] Failed to rehydrate sclass store:', e);
   }
 
-  // rehydrate() never rejects, so ask the web adapter whether everything was read.
+  // rehydrate() never rejects, so ask the storage adapters whether everything was read.
   // Continuing after a failed read (or for a superseded switch) would fill the
   // stores with empty defaults. StorageGuard tells the user and offers a retry.
-  if (detectMode() === 'web' && (
-    useProjectStore.getState().activeProjectId !== newProjectId || !isProjectLoaded(newProjectId)
-  )) return;
+  if (useProjectStore.getState().activeProjectId !== newProjectId || !isProjectLoaded(newProjectId)) return;
 
   // 4. NOW sync internal activeProjectId in stores that track it.
   //    By this point, per-project data is already loaded into memory via rehydrate(),
@@ -132,7 +129,7 @@ async function loadProjectStores(newProjectId: string): Promise<void> {
   console.log(`[ProjectSwitcher] Switch complete → ${newProjectId.substring(0, 8)}`);
 }
 
-/** Web only: resend unsaved changes and reload everything that failed to load. */
+/** Reload everything that failed to load; on the web also resend unsaved changes. */
 export async function retryStorage(): Promise<void> {
   const failed = Object.keys(useStorageStatus.getState().loadFailures);
   useStorageStatus.setState({ authExpired: false });
