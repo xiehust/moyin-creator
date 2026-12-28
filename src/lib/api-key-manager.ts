@@ -427,6 +427,28 @@ export class ApiKeyManager {
   }
 
   /**
+   * 当前 Key 列表是否与配置中的一致
+   */
+  hasSameKeys(apiKeyString: string): boolean {
+    const keys = parseApiKeys(apiKeyString);
+    return keys.length === this.keys.length && keys.every((key, i) => key === this.keys[i]);
+  }
+
+  /**
+   * 供应商的 Key 被编辑后，按新列表生成管理器；仍保留的 Key 沿用当前位置和冷却状态。
+   * 返回新实例而不改自身：进行中的请求还持有旧地址，不能让它拿到新 Key。
+   */
+  withKeys(apiKeyString: string): ApiKeyManager {
+    const next = new ApiKeyManager(apiKeyString);
+    const keptIndex = next.keys.indexOf(this.keys[this.currentIndex]);
+    if (keptIndex >= 0) next.currentIndex = keptIndex;
+    for (const [key, entry] of this.blacklist) {
+      if (next.keys.includes(key)) next.blacklist.set(key, entry);
+    }
+    return next;
+  }
+
+  /**
    * Reset the manager with new keys
    */
   reset(apiKeyString: string): void {
@@ -447,6 +469,7 @@ function getScopedProviderKey(providerId: string, scopeKey?: string): string {
 
 /**
  * Get or create an ApiKeyManager for a provider
+ * 供应商的 Key 已被编辑时换成新的管理器，避免旧 Key 继续发往编辑后的地址
  */
 export function getProviderKeyManager(providerId: string, apiKey: string, scopeKey?: string): ApiKeyManager {
   const managerKey = getScopedProviderKey(providerId, scopeKey);
@@ -454,6 +477,9 @@ export function getProviderKeyManager(providerId: string, apiKey: string, scopeK
   
   if (!manager) {
     manager = new ApiKeyManager(apiKey);
+    providerManagers.set(managerKey, manager);
+  } else if (!manager.hasSameKeys(apiKey)) {
+    manager = manager.withKeys(apiKey);
     providerManagers.set(managerKey, manager);
   }
   
