@@ -1,10 +1,39 @@
+<div align="center">
+<small>✨ 赞助商</small>
+</div>
+
+<table style="width:100%;border:1px solid #d1d9e0;border-radius:12px;border-collapse:separate;">
+  <tr>
+    <td align="center" style="padding:0;border:none;">
+      <a href="https://api.memefast.cc/" target="_blank">
+        <img width="100%" src="https://github.com/user-attachments/assets/bd9d2127-32e3-460c-a304-dde83a7c6a1d" alt="Memefast">
+      </a>
+    </td>
+  </tr>
+  <tr>
+    <td align="left" style="padding:18px 24px 22px 24px;border:none;background:#ffffff;">
+      <a href="https://api.memefast.cc/" target="_blank" style="text-decoration:none;font-size:22px;color:#24292f;font-weight:bold;">Memefast API中转聚合服务</a>
+      <br>
+      <span style="font-size:16px;color:#57606a;">更多模型，高稳定API通道</span>
+      <br>
+      <a href="https://api.memefast.cc/" target="_blank" style="font-size:16px;color:#0969da;margin-top:10px;display:inline-block;">🔗 https://api.memefast.cc/</a>
+    </td>
+  </tr>
+</table>
+
+<br>
+
+
+
+
+
 <p align="center">
   <img src="build/icon.png" width="120" alt="魔因漫创 Logo" />
 </p>
 <h1 align="center">魔因漫创 Moyin Creator</h1>
 
 <p align="center">
-  <strong>🎬 AI 影视生产级工具 · 支持 Seedance 2.0 · 剧本到成片全流程批量化</strong>
+  <strong>🎬 AI 影视生产级工具 · 支持 Seedance 2.5 ·MAGI-2  剧本到成片全流程批量化</strong>
 </p>
 
 <p align="center">
@@ -40,7 +69,7 @@
 
 **魔因漫创** 是一款面向 AI 影视创作者的生产级工具。五大板块环环相扣，覆盖从剧本到成片的完整创作链路：
 
-> **📝 剧本 → 🎭 角色 → 🌄 场景 → 🎬 导演 → ⭐ S级（Seedance 2.0）**
+> **📝 剧本 → 🎭 角色 → 🌄 场景 → 🎬 导演 → ⭐ S级（Seedance 2.5 MAGI-2）**
 
 每一步的产出自动流入下一步，无需手动搅合。支持多种主流 AI 大模型，适合短剧、动漫番剧、预告片等场景的批量化生产。
 
@@ -50,12 +79,17 @@
 
 ## 功能特性
 
-### ⭐ S级板块 — Seedance 2.0 多模态创作 SkyReels-V4 多模态创作
+### ⭐ S级板块 — Seedance 2.5 MAGI-2 多模态创作 SkyReels-V4 多模态创作
 - **多镜头合并叙事视频生成**：将多个分镜分组合并生成连贯叙事视频
 - 支持 @Image / @Video / @Audio 多模态引用（角色参考图、场景图、首帧图自动收集）
 - 智能提示词构建：自动三层融合（动作 + 镜头语言 + 对白唇形同步）
 - 首帧图网格拼接（N×N 策略）
 - Seedance 2.0 参数约束自动校验（≤9图 + ≤3视频 + ≤3音频，prompt≤5000字符）
+- <img width="1388" height="891" alt="685ccb3dcbc6205677b6b25456d9221" src="https://github.com/user-attachments/assets/43e29f00-0a3e-4910-864c-357b203d410f" />
+<img width="1384" height="894" alt="f71978f46aaeb090bc8a462b283fe6c" src="https://github.com/user-attachments/assets/fa5c7156-531e-416c-b5fc-b859a7b452e3" />
+<img width="1385" height="890" alt="b39cbf8ed8b0e765d67c11cebdd5f22" src="https://github.com/user-attachments/assets/0081d627-cf63-4527-9ee8-58149f128455" />
+<img width="1928" height="1048" alt="eeb79c960bf6a2213978f6dd70ee885" src="https://github.com/user-attachments/assets/07d244a7-6ad4-42fb-8e76-35241bee4c50" />
+
 - <img width="578" height="801" alt="eecf9d3e210cb52066025a0d1b48b54" src="https://github.com/user-attachments/assets/34b623a3-9be9-4eb5-ae52-a6a9553598ea" />
 <img width="584" height="802" alt="59e57c230f67e2c5aaa425a09332d2e" src="https://github.com/user-attachments/assets/54c6036b-c545-45c0-a32b-de71b8138484" />
 
@@ -189,7 +223,7 @@ moyin-creator/
 
 
 
-<img src="https://github.com/user-attachments/assets/3469e172-8c4f-4da3-9865-7ed7a4a16734" width="200" alt="交流群" />
+<img src="https://github.com/user-attachments/assets/b82a1aab-0b57-4fe4-afec-0f4ff879d7c3" width="200" alt="交流群" />
 
 <img src="docs/images/wechat-contact.png" width="200" alt="微信联系" />
 
